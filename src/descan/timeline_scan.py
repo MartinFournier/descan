@@ -76,6 +76,15 @@ def file_stamp(image: Path, sidecar: Path | None) -> str:
     return "|".join(parts)
 
 
+def is_unchanged(image: Path, stamp: str) -> bool:
+    """Whether the image itself is still the file that was indexed."""
+    try:
+        now = file_stamp(image, None)
+    except OSError:
+        return False
+    return stamp == now or stamp.startswith(f"{now}|")
+
+
 def classify(group: str, tag: str) -> str:
     if group == "System":
         return "filesystem"
@@ -130,7 +139,7 @@ def first_value(record: dict, *tags: str) -> str | None:
     return None
 
 
-def render_thumbnail(source: Path) -> bytes:
+def render_thumbnail(source: Path, size: int = THUMBNAIL_SIZE) -> bytes:
     """Upright 8-bit JPEG; raises when the image can't be decoded."""
     if source.suffix.lower() in HEIF_EXTENSIONS:
         import pillow_heif
@@ -143,10 +152,10 @@ def render_thumbnail(source: Path) -> bytes:
         if decoded is None:
             raise ValueError("could not decode the image")
         image = decoded
-    scale = THUMBNAIL_SIZE / max(image.shape[:2])
+    scale = size / max(image.shape[:2])
     if scale < 1:
-        size = [max(1, round(side * scale)) for side in image.shape[1::-1]]
-        image = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
+        shape = [max(1, round(side * scale)) for side in image.shape[1::-1]]
+        image = cv2.resize(image, shape, interpolation=cv2.INTER_AREA)
     success, encoded = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 82])
     if not success:
         raise ValueError("could not encode the thumbnail")

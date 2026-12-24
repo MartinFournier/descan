@@ -104,6 +104,8 @@ time (not checked on Windows).
 ```bash
 descan-timeline scan ~/Photos        # index dates and thumbnails; re-run to update
 descan-timeline report ~/Photos --open   # contact sheets
+descan-timeline review ~/Photos          # decide dates in a browser
+descan-timeline export ~/Photos          # save decisions as plan.json
 ```
 
 Collects every date each photo and its sidecar carry, keeping conflicting values
@@ -115,6 +117,15 @@ once with `--moved-from OLD` to keep its index and decisions.
 
 The report sorts photos into camera dates, dates found only in a sidecar, dates to
 check (conflicts, scanner dates, reset clocks), and undated.
+
+In review, select photos (Shift for a run) and set a date or range (`1994`,
+`1994-08`, `1993/1996`), use the suggested date, mark it unknown, or place them
+after another photo. Decisions save immediately, can be undone while review is
+open, and survive renames and rescans. The page is served only to this machine, and
+only one review of a folder can be open.
+
+"Select all" with "Use suggested date" approves only consistent dates: photos already
+decided and dates to check are left alone. Go through those page by page.
 
 ## Development
 
