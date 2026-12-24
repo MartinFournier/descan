@@ -5,6 +5,10 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `descan-rename`: HEIC/HEIF support.
+
 ### Changed
 
 - `descan-rename`: undated files get `XXXX-XX-XX` (sorts last) instead of

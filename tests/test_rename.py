@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from descan import rename_photos as R
+from descan.imageio import find_input_files
 
 needs_exiftool = pytest.mark.skipif(
     shutil.which("exiftool") is None, reason="needs exiftool"
@@ -146,3 +147,11 @@ def test_a_new_name_replaces_the_old_prefix(tmp_path, monkeypatch):
     assert run_rename(monkeypatch, tmp_path) == first
     renamed = run_rename(monkeypatch, tmp_path, "--name", "Gran")
     assert renamed == [name.replace("Person", "Gran") for name in first]
+
+
+def test_rename_includes_heic(tmp_path, monkeypatch):
+    (tmp_path / "IMG_0001.HEIC").write_bytes(b"")
+    assert find_input_files(tmp_path, False) == []  # split/trim/crop can't decode it
+    assert run_rename(monkeypatch, tmp_path) == [
+        "XXXX-XX-XX__Person_seq001__IMG_0001.heic"
+    ]
