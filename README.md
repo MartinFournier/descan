@@ -82,7 +82,7 @@ descan-rename ~/Out --apply --name Grandma            # do it
 descan-rename ~/Out --apply --fallback-date 1994-01-01
 ```
 
-Renames to `YYYY-MM-DD__<Name>_pNNN__<clean>.ext`, numbered `pNNN` in ascending
+Renames to `YYYY-MM-DD__<Name>_seqNNN__<clean>.ext`, numbered `seqNNN` in ascending
 capture-date order. Date comes from each photo's `.xmp` sidecar (or EXIF) via
 `exiftool`, and the sidecar is renamed alongside. The name is cleaned: crop
 suffixes (`_pNN`), sheet markers (`2x/3x`), and trailing `_1` are stripped, so
@@ -91,7 +91,7 @@ suffixes (`_pNN`), sheet markers (`2x/3x`), and trailing `_1` are stripped, so
 `1994-XX-XX`) and sort after exact dates. Undated files use `--fallback-date`
 (or `XXXX-XX-XX`) and are reported. Re-running is idempotent and re-sequences
 after adds or deletes; a date found only in the filename is kept but reported as
-unverified. `pNNN` widens past 999 photos.
+unverified. `seqNNN` widens past 999 photos; older `_pNNN__` prefixes are converted.
 
 No file is ever overwritten. If a rename is interrupted, `descan-rename ~/Out
 --recover` puts every file back under its old name. A photo that shares a sidecar

@@ -49,7 +49,7 @@ def test_clean_original_empty_falls_back():
 
 
 def test_split_applied_prefix_roundtrip():
-    date, base = R.split_applied_prefix("2012-01-01__Person_p084__beach")
+    date, base = R.split_applied_prefix("2012-01-01__Person_seq084__beach")
     assert date == "2012-01-01"
     assert base == "beach"
 
@@ -83,9 +83,9 @@ def test_parse_metadata_date_rejects_invalid():
 
 def test_split_applied_prefix_partial_and_placeholder_dates():
     split = R.split_applied_prefix
-    assert split("1994-XX-XX__Person_p1000__beach") == ("1994-XX-XX", "beach")
+    assert split("1994-XX-XX__Person_seq1000__beach") == ("1994-XX-XX", "beach")
     assert split("0000-00-00__Person_p001__beach") == (None, "beach")
-    assert split("XXXX-XX-XX__Person_p001__beach") == (None, "beach")
+    assert split("XXXX-XX-XX__Person_seq001__beach") == (None, "beach")
 
 
 @needs_exiftool
@@ -94,9 +94,9 @@ def test_rename_partial_dates_sort_after_exact(tmp_path, monkeypatch):
     make_photo(tmp_path / "année.jpg", "-XMP-photoshop:DateCreated=1994")
     make_photo(tmp_path / "none.jpg")
     expected = [
-        "1994-12-31__Person_p001__exact.jpg",
-        "1994-XX-XX__Person_p002__année.jpg",
-        "XXXX-XX-XX__Person_p003__none.jpg",
+        "1994-12-31__Person_seq001__exact.jpg",
+        "1994-XX-XX__Person_seq002__année.jpg",
+        "XXXX-XX-XX__Person_seq003__none.jpg",
     ]
     assert run_rename(monkeypatch, tmp_path) == expected
     assert run_rename(monkeypatch, tmp_path) == expected  # idempotent
@@ -105,23 +105,23 @@ def test_rename_partial_dates_sort_after_exact(tmp_path, monkeypatch):
 def test_rename_fallback_replaces_legacy_placeholder(tmp_path, monkeypatch):
     make_photo(tmp_path / "0000-00-00__Person_p001__beach.jpg")
     names = run_rename(monkeypatch, tmp_path, "--fallback-date", "1994-XX-XX")
-    assert names == ["1994-XX-XX__Person_p001__beach.jpg"]
+    assert names == ["1994-XX-XX__Person_seq001__beach.jpg"]
 
 
 def test_rename_reports_filename_only_date(tmp_path, monkeypatch, caplog):
     caplog.set_level("INFO")
-    make_photo(tmp_path / "1994-01-01__Person_p001__beach.jpg")
+    make_photo(tmp_path / "1994-01-01__Person_seq001__beach.jpg")
     names = run_rename(monkeypatch, tmp_path)
-    assert names == ["1994-01-01__Person_p001__beach.jpg"]
+    assert names == ["1994-01-01__Person_seq001__beach.jpg"]
     assert "1/1 image(s) had no capture date; kept the unverified" in caplog.text
 
 
-def test_rename_widens_index_and_keeps_order(tmp_path, monkeypatch):
+def test_rename_converts_legacy_index_and_keeps_order(tmp_path, monkeypatch):
     make_photo(tmp_path / "XXXX-XX-XX__Person_p999__a.jpg")
-    make_photo(tmp_path / "XXXX-XX-XX__Person_p1000__b.jpg")
+    make_photo(tmp_path / "XXXX-XX-XX__Person_seq1000__b.jpg")
     assert run_rename(monkeypatch, tmp_path, "--start", "999") == [
-        "XXXX-XX-XX__Person_p0999__a.jpg",
-        "XXXX-XX-XX__Person_p1000__b.jpg",
+        "XXXX-XX-XX__Person_seq0999__a.jpg",
+        "XXXX-XX-XX__Person_seq1000__b.jpg",
     ]
 
 

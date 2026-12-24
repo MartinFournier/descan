@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-Rename photos to ``YYYY-MM-DD_<Name>_pNNN__<cleaned-original>.ext``.
+Rename photos to ``YYYY-MM-DD__<Name>_seqNNN__<cleaned-original>.ext``.
 
 The date is read from each photo's darktable ``.xmp`` sidecar (or the image's
-own EXIF if there is no sidecar), via exiftool. Files are numbered ``pNNN`` in
+own EXIF if there is no sidecar), via exiftool. Files are numbered ``seqNNN`` in
 ascending capture-date order. Each image's sidecar is renamed alongside it so
 darktable keeps the edit history linked.
 
@@ -11,14 +11,15 @@ The original name is cleaned: crop suffixes (``_pNN``, including repeated ones
 from re-splits), the ``2x/3x/4x/6x`` sheet markers, trailing split indices
 (``_1``, ``_2`` ...), and any tokens passed with ``--strip`` are removed.
 
-    3x_beach_p02.png (+ .xmp)   -> 1994-08-28__Person_p007__beach.png (+ .xmp)
-    house_p03_p01.png           -> ...__Person_pNNN__house.png
+    3x_beach_p02.png (+ .xmp)   -> 1994-08-28__Person_seq007__beach.png (+ .xmp)
+    house_p03_p01.png           -> ...__Person_seqNNN__house.png
 
-Re-running is safe: an already-applied ``DATE__Name_pNNN__`` prefix is stripped
-before rebuilding (no stacking), the date is re-read from the sidecar (a prior
-in-name date is kept, and reported, only when there is no metadata date), and
-``pNNN`` is renumbered over the current set, so adding or deleting files just
-re-sequences them. It widens past 999 photos so names still sort in order.
+Re-running is safe: an already-applied ``DATE__Name_seqNNN__`` prefix (or the
+older ``_pNNN__``) is stripped before rebuilding (no stacking), the date is
+re-read from the sidecar (a prior in-name date is kept, and reported, only when
+there is no metadata date), and ``seqNNN`` is renumbered over the current set, so
+adding or deleting files just re-sequences them. It widens past 999 photos so
+names still sort in order.
 
 Unknown date digits are written as ``X`` (EDTF, ISO 8601-2): ``1994-08-XX``,
 ``1994-XX-XX``, ``XXXX-XX-XX``. They sort after exact dates in the same period.
@@ -88,7 +89,7 @@ def parse_arguments() -> argparse.Namespace:
         f"Without it, undated files get {PLACEHOLDER_DATE} and sort last.",
     )
     parser.add_argument(
-        "--start", type=int, default=1, help="First pNNN index. Default: 1."
+        "--start", type=int, default=1, help="First seqNNN index. Default: 1."
     )
     add_recursive(parser)
     parser.add_argument(
@@ -108,10 +109,13 @@ def split_applied_prefix(stem: str) -> tuple[str | None, str]:
     """
     Undo a prefix this script applied, under any --name, so none are stacked.
 
-    ``2012-01-01__Person_p084__beach`` -> ("2012-01-01", "beach").
+    ``2012-01-01__Person_seq084__beach`` -> ("2012-01-01", "beach").
+    Also accepts the older ``_p084__`` form.
     Returns (date-or-None, remaining-stem). A placeholder is not a date.
     """
-    match = re.match(rf"({FILENAME_DATE.pattern})__.+?_p\d+__(.*)", stem, re.DOTALL)
+    match = re.match(
+        rf"({FILENAME_DATE.pattern})__.+?_(?:p|seq)\d+__(.*)", stem, re.DOTALL
+    )
     if not match:
         return None, stem
     applied_date, base = match.groups()
@@ -121,9 +125,12 @@ def split_applied_prefix(stem: str) -> tuple[str | None, str]:
 
 
 def tie_key(image: Path) -> str:
-    """Name sort key that keeps already-applied p999 before p1000."""
+    """Name sort key that keeps already-applied seq999 before seq1000."""
     return re.sub(
-        r"_p(\d+)__", lambda m: f"_p{int(m[1]):09d}__", image.name.casefold(), count=1
+        r"_(?:seq|p)(\d+)__",
+        lambda m: f"_seq{int(m[1]):09d}__",
+        image.name.casefold(),
+        count=1,
     )
 
 
@@ -311,7 +318,7 @@ def rename(folder: Path, args: argparse.Namespace) -> int:
     for offset, image in enumerate(ordered):
         index = args.start + offset
         base = clean_original(applied[image][1], tuple(args.strip))
-        sequence = f"p{index:0{index_width}d}"
+        sequence = f"seq{index:0{index_width}d}"
         name = f"{date_of[image]}__{args.name}_{sequence}__{base}{image.suffix.lower()}"
         new_image = image.with_name(name)
         groups[image] = [
