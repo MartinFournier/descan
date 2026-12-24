@@ -14,6 +14,8 @@ FILENAME_DATE = re.compile(
     r"\d{4}-\d{2}-\d{2}|\d{4}-\d{2}-XX|\d{4}-XX-XX|\d{3}X-XX-XX|XXXX-XX-XX"
 )
 
+FIRST_PHOTOGRAPH = date(1826, 1, 1)
+
 
 class DateRange(NamedTuple):
     """Inclusive bounds on when a photo was taken."""
@@ -57,6 +59,14 @@ def parse_date(text: str) -> DateRange | None:
         return DateRange(exact, exact)
     except ValueError:
         return None
+
+
+def is_plausible(span: DateRange, today: date) -> bool:
+    """Whether a photo can be from then. "This decade" may end in the future."""
+    return (
+        FIRST_PHOTOGRAPH <= span.earliest <= today
+        and span.latest.year // 10 <= today.year // 10
+    )
 
 
 def filename_date(span: DateRange) -> str:

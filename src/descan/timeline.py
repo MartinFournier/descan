@@ -5,6 +5,7 @@ Work out when each photo in a collection was taken.
     descan-timeline scan ~/Photos      # index dates and thumbnails
     descan-timeline report ~/Photos    # contact sheets of what was found
 
+Then ``review`` to decide dates in a browser and ``export`` to save them as a plan.
 Never writes to photos or sidecars. The index lives outside the photo folder
 (``~/.local/share/descan/`` unless ``--index`` is given) and stays on this machine.
 """
@@ -28,6 +29,7 @@ from descan.timeline_index import (
     default_index_directory,
     open_index,
     orphaned_indexes,
+    review_session,
 )
 
 
@@ -65,6 +67,26 @@ def parse_arguments() -> argparse.Namespace:
         help="Write HTML contact sheets of the date evidence.",
     )
     report.add_argument("--open", action="store_true", help="Open it in a browser.")
+    review = commands.add_parser(
+        "review",
+        parents=[common],
+        help="Decide dates in a browser page served to this machine only.",
+    )
+    review.add_argument("--port", type=int, default=0, help="Default: any free port.")
+    review.add_argument(
+        "--no-open", action="store_true", help="Print the address, don't open it."
+    )
+
+    export = commands.add_parser(
+        "export", parents=[common], help="Write the decisions to a plan file."
+    )
+    export.add_argument(
+        "--output",
+        type=Path,
+        default=None,
+        metavar="FILE",
+        help="Default: plan.json in the index directory.",
+    )
     return parser.parse_args()
 
 
@@ -124,6 +146,54 @@ def run_report(directory: Path, open_browser: bool) -> int:
     return 0
 
 
+def run_review(photos: Path, directory: Path, port: int, open_browser: bool) -> int:
+    from descan.timeline_review import Review, make_server
+
+    db = open_index(directory, shared=True)
+    try:
+        with review_session(directory):
+            server, address = make_server(Review(db, directory, photos), port)
+            logging.info(
+                "Review at %s\nDecisions save as you go. Ctrl-C to stop.", address
+            )
+            if open_browser:
+                webbrowser.open(address)
+            try:
+                server.serve_forever()
+            except KeyboardInterrupt:
+                logging.info("Stopped.")
+            finally:
+                server.server_close()
+    finally:
+        db.close()
+    return 0
+
+
+def run_export(photos: Path, directory: Path, output: Path | None) -> int:
+    from descan.timeline_plan import load_decisions, looks_like_plan, write_plan
+
+    db = open_index(directory)
+    try:
+        names: dict[str, str] = {}
+        for row in db.execute("SELECT photo_id, path FROM file ORDER BY path"):
+            path = Path(row["path"])
+            shown = path.relative_to(photos) if path.is_relative_to(photos) else path
+            names.setdefault(row["photo_id"], shown.as_posix())
+        target = (output or directory / "plan.json").expanduser().resolve()
+        if target.is_relative_to(photos):
+            raise ValueError("The plan can't be written inside the photo folder.")
+        if output and target.exists() and not looks_like_plan(target):
+            raise ValueError(f"{target} exists and isn't a plan, so it was left alone.")
+        decisions = load_decisions(db)
+        if not any(d.settled for d in decisions.values()):
+            raise ValueError("There are no decisions to export yet; run `review`")
+        count = write_plan(target, decisions, names)
+    finally:
+        db.close()
+    logging.info("Wrote %d decision(s) to %s", count, target)
+    return 0
+
+
 def main() -> int:
     args = parse_arguments()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -135,8 +205,12 @@ def main() -> int:
     try:
         if args.command == "report":
             return run_report(directory, args.open)
+        if args.command == "review":
+            return run_review(photos, directory, args.port, not args.no_open)
+        if args.command == "export":
+            return run_export(photos, directory, args.output)
         return run_scan(photos, directory, args.moved_from)
-    except (OSError, ValueError, sqlite3.Error, ExiftoolError) as error:
+    except (OSError, ValueError, OverflowError, sqlite3.Error, ExiftoolError) as error:
         logging.error("%s", error)
         return 2
 

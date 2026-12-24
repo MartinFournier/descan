@@ -33,7 +33,7 @@ descan-timeline = "descan.timeline:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-descan = ["assets/*.onnx"]
+descan = ["assets/*.onnx", "assets/*.html"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

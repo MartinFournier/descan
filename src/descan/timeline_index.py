@@ -6,11 +6,12 @@ import hashlib
 import os
 import shutil
 import sqlite3
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 INDEX_NAME = "index.sqlite"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 # Photos are keyed by a hash of their pixels' encoded data, so renames and
 # metadata edits keep their identity. Observations are what files say and are
@@ -39,6 +40,16 @@ CREATE TABLE observation (
     date TEXT,
     timezone TEXT,
     PRIMARY KEY (path, source, tag)
+);
+"""
+# Kept when a photo's files disappear: they may come back.
+DECISIONS = """
+CREATE TABLE decision (
+    photo_id TEXT PRIMARY KEY,
+    status TEXT CHECK (status IN ('dated', 'unknown', 'deferred')),
+    date TEXT,
+    after_id TEXT,
+    CHECK ((status IS 'dated') = (date IS NOT NULL))
 );
 """
 
@@ -70,6 +81,16 @@ def orphaned_indexes() -> list[Path]:
     return folders
 
 
+def _has_decisions(directory: Path) -> bool:
+    path = directory / INDEX_NAME
+    if not path.exists():
+        return False
+    with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as db:
+        if db.execute("PRAGMA user_version").fetchone()[0] < 2:  # before DECISIONS
+            return False
+        return db.execute("SELECT EXISTS (SELECT 1 FROM decision)").fetchone()[0] == 1
+
+
 def adopt_index(old: Path, new: Path) -> None:
     """Keep using the index of a photo folder that was moved."""
     source, target = default_index_directory(old), default_index_directory(new)
@@ -78,6 +99,8 @@ def adopt_index(old: Path, new: Path) -> None:
     if old.exists():
         raise ValueError(f"{old} still exists, so it wasn't moved")
     if target.exists():  # made by scanning the new folder before reading the advice
+        if _has_decisions(target):
+            raise ValueError(f"{new} already has an index with decisions: {target}")
         shutil.rmtree(target)
     source.rename(target)
 
@@ -87,8 +110,32 @@ def thumbnail_path(directory: Path, photo_id: str) -> Path:
     return directory / "thumbs" / name[-2:] / f"{name}.jpg"
 
 
-def open_index(directory: Path, create: bool = False) -> sqlite3.Connection:
-    """Open the index, or raise FileNotFoundError / ValueError."""
+@contextmanager
+def review_session(directory: Path) -> Iterator[None]:
+    """
+    Allow one review at a time: a second would save over the first's decisions.
+
+    SQLite's own lock works on every system and goes away if the program dies.
+    """
+    lock = sqlite3.connect(directory / "review.lock", timeout=0, isolation_level=None)
+    try:
+        try:
+            lock.execute("BEGIN EXCLUSIVE")
+        except sqlite3.OperationalError as error:
+            raise ValueError("A review of these photos is already open.") from error
+        yield
+    finally:
+        lock.close()
+
+
+def open_index(
+    directory: Path, create: bool = False, shared: bool = False
+) -> sqlite3.Connection:
+    """
+    Open the index, or raise FileNotFoundError / ValueError.
+
+    ``shared`` allows use from several threads; the caller must lock.
+    """
     path = directory / INDEX_NAME
     if not create and not path.exists():
         raise FileNotFoundError(
@@ -96,12 +143,17 @@ def open_index(directory: Path, create: bool = False) -> sqlite3.Connection:
         )
     if create:
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-    db = sqlite3.connect(path)
+    db = sqlite3.connect(path, check_same_thread=not shared)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys = ON")
     version = db.execute("PRAGMA user_version").fetchone()[0]
     if version == 0 and create:
-        db.executescript(f"{SCHEMA}\nPRAGMA user_version = {SCHEMA_VERSION};")
+        db.executescript(
+            f"BEGIN; {SCHEMA} {DECISIONS} "
+            f"PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
+        )
+    elif version == 1:
+        db.executescript(f"BEGIN; {DECISIONS} PRAGMA user_version = 2; COMMIT;")
     elif version != SCHEMA_VERSION:
         db.close()
         raise ValueError(f"Unsupported timeline index version {version} at {path}")

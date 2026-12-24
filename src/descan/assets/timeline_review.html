@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Review photo dates</title>
+<link rel="icon" href="data:,">
+<style nonce="__NONCE__">
+:root { color-scheme: light dark; --bg: light-dark(#f6f6f3, #191918);
+  --card: light-dark(#fff, #232322); --text: light-dark(#1d1d1b, #ecece8);
+  --muted: light-dark(#5f5f5a, #a3a39d); --line: light-dark(#d2d2cc, #41413e);
+  --accent: light-dark(#1f5fa8, #8dbdf5); --on-accent: light-dark(#fff, #10202f);
+  --warn: light-dark(#8a4b00, #f0b060); --done: light-dark(#2c6b3a, #8fd0a0); }
+* { box-sizing: border-box; }
+html { scroll-padding-bottom: calc(var(--bar, 150px) + 16px); }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.45 system-ui, sans-serif; }
+header, main { max-width: 1500px; margin: 0 auto; padding: 16px 20px 0; }
+main { padding-bottom: calc(var(--bar, 150px) + 24px); }
+main[inert] { opacity: .55; transition: opacity .1s .25s; }
+h1 { font-size: 21px; margin: 0; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.top { justify-content: space-between; margin-bottom: 12px; }
+.muted { color: var(--muted); }
+button, input, select { font: inherit; color: inherit; background: var(--card);
+  border: 1px solid var(--line); border-radius: 5px; padding: 6px 10px; }
+button { cursor: pointer; }
+button:disabled { opacity: .5; cursor: default; }
+button.primary, #groups [aria-pressed="true"] { background: var(--accent);
+  border-color: var(--accent); color: var(--on-accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.filters { margin: 12px 0; }
+.grid { display: grid; gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 6px;
+  padding: 8px; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
+.card.selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.pick { display: block; width: 100%; height: 170px; padding: 0; border: 0;
+  background: none; }
+.pick img { width: 100%; height: 100%; object-fit: contain; }
+.date { display: block; font-size: 15px; font-weight: 650; margin-top: 6px; }
+.decided { color: var(--done); }
+.reason { color: var(--warn); }
+.card .view { padding: 2px 8px; margin-top: 6px; }
+.bar { position: fixed; inset: auto 0 0; background: var(--card);
+  border-top: 1px solid var(--line); padding: 12px 20px; }
+.bar > div { max-width: 1460px; margin: 0 auto; }
+.bar input { width: 190px; }
+#message { min-height: 22px; margin-top: 6px; }
+#message.error { color: var(--warn); }
+.pages { justify-content: center; margin: 24px 0; }
+dialog { color: inherit; background: var(--card); border: 1px solid var(--line);
+  border-radius: 8px; padding: 16px; max-width: 96vw; max-height: 96vh; }
+dialog img { display: block; max-width: 100%; max-height: 74vh; margin: 10px auto; }
+#evidence { font: 12px/1.5 ui-monospace, monospace; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<header>
+  <div class="row top">
+    <div><h1>Review photo dates</h1><div id="progress" class="muted"></div></div>
+    <button id="undo">Undo</button>
+  </div>
+  <div id="groups" class="row" role="group" aria-label="Evidence"></div>
+  <div class="row filters">
+    <label>Show <select id="state">
+      <option value="open">To review</option><option value="deferred">Decide later</option>
+      <option value="done">Decided</option><option value="all">All</option>
+    </select></label>
+    <label>Camera <select id="camera"><option value="">Any</option></select></label>
+    <label>Name <input id="q" type="search"></label>
+  </div>
+</header>
+<main>
+  <div id="grid" class="grid"></div>
+  <p id="empty" class="muted" hidden>No photos match.</p>
+  <div class="row pages">
+    <button id="previous">Previous</button><span id="page"></span>
+    <button id="next">Next</button>
+  </div>
+</main>
+<section class="bar" aria-label="Actions"><div>
+  <div id="actions" class="row">
+    <span id="count"></span>
+    <button id="selectPage">Select page</button>
+    <button id="selectAll"></button>
+    <form id="dateForm" class="row">
+      <input id="date" autocomplete="off" aria-label="Date or range"
+        placeholder="1994-08 or 1993/1996">
+      <button class="primary">Set date</button>
+    </form>
+    <button data-action="accept">Use suggested date</button>
+    <button data-action="unknown">Date unknown</button>
+    <button data-action="deferred">Decide later</button>
+    <button id="place">Place after…</button>
+    <button data-action="clear">Clear decision</button>
+  </div>
+  <div id="placing" class="row" hidden>
+    <strong id="placingText"></strong><button id="cancelPlace">Cancel</button>
+  </div>
+  <div id="message" role="status"></div>
+</div></section>
+<dialog id="viewer" aria-labelledby="viewerName">
+  <div class="row top"><strong id="viewerName"></strong>
+    <button id="closeViewer">Close</button></div>
+  <img id="large" alt="">
+  <p id="noLarge" class="reason" hidden>The file is missing, has changed since the last
+    scan, or can't be shown. If you changed it, run scan and open the review again.</p>
+  <div id="evidence"></div>
+</dialog>
+<script nonce="__NONCE__">
+const $ = id => document.getElementById(id);
+const query = { group: "", state: "open", camera: "", q: "", page: 1 };
+const selected = new Set();
+let data = null, everything = false, placing = null, last = null, latest = 0, busy = 0;
+
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+function say(text, error = false) {
+  $("message").textContent = text;
+  $("message").classList.toggle("error", error);
+}
+async function call(path, body) {
+  const options = body && { method: "POST", body: JSON.stringify(body),
+    headers: { "Content-Type": "application/json" } };
+  let response, result;
+  try { response = await fetch(path, options || {}); result = await response.json(); }
+  catch {
+    throw Object.assign(new Error("Lost contact with descan. Is it still running?"),
+      { lost: true });
+  }
+  if (!response.ok)
+    throw Object.assign(new Error(result.error), { stale: result.stale });
+  return result;
+}
+// Nothing can be picked or changed while what is on screen is out of date.
+async function whileBusy(work) {
+  const focused = document.activeElement;
+  const inCard = [...$("grid").children].indexOf(focused.closest(".card"));
+  const spot = inCard < 0 ? last ?? 0 : inCard;
+  busy++;
+  document.querySelector("main").inert = document.querySelector(".bar").inert = true;
+  $("undo").disabled = true;
+  try { return await work(); }
+  finally {
+    if (!--busy) {
+      document.querySelector("main").inert = document.querySelector(".bar").inert = false;
+      $("undo").disabled = !data?.canUndo;
+      if (document.activeElement === document.body && focused !== document.body) {
+        if (focused.isConnected) focused.focus();
+        if (document.activeElement === document.body) {
+          const cards = $("grid").children;
+          cards[Math.min(spot, cards.length - 1)]?.querySelector(".pick").focus();
+        }
+      }
+    }
+  }
+}
+const load = () => whileBusy(fetchList);
+async function fetchList() {
+  const request = ++latest;
+  const { page, ...filters } = query;
+  try {
+    const result = await call("api/photos?" + new URLSearchParams(query));
+    if (request !== latest) return;
+    data = Object.assign(result, { filters });
+    reset();
+    query.page = data.page;
+    render();
+    return true;
+  } catch (error) {
+    if (request !== latest) return;
+    say(error.message, true);
+    if (!data) return;
+    // The list on screen is still the previous one.
+    Object.assign(query, data.filters, { page: data.page });
+    for (const name of ["state", "camera", "q"]) $(name).value = query[name];
+    mark();
+  }
+}
+// Send a change, then show what it led to. ``done`` words the result.
+async function send(path, body, done) {
+  say("Saving…");
+  try {
+    const result = await call(path, body);
+    say(done(result));
+    await fetchList();
+  } catch (error) {
+    say(error.message, true);
+    if (error.stale) await fetchList();
+    if (error.lost) say(await fetchList()
+      ? "Lost contact for a moment. The last change may or may not have been saved: check it."
+      : "Lost contact with descan, so the last change may not have been saved. Is it still running?",
+      true);
+  }
+}
+function photoDate(photo) {
+  if (photo.status === "dated") return [photo.date, "date decided"];
+  if (photo.status === "unknown") return ["Unknown", "date decided"];
+  return [photo.suggested ? photo.suggested + "?" : "No date", "date"];
+}
+function card(photo, index) {
+  const node = element("article", "card");
+  node.dataset.id = photo.id;
+  const pick = element("button", "pick");
+  pick.setAttribute("aria-label", "Select " + photo.name);
+  if (photo.thumb) {
+    const image = element("img");
+    image.loading = "lazy"; image.alt = "";
+    image.src = "thumb/" + encodeURIComponent(photo.id);
+    pick.append(image);
+  } else pick.textContent = "No preview";
+  pick.addEventListener("click", event => choose(index, event.shiftKey));
+  const [text, style] = photoDate(photo);
+  node.append(pick, element("span", style, text), element("div", "", photo.name));
+  if (photo.after) node.append(element("div", "decided", "After " + photo.after));
+  if (photo.status === "deferred") node.append(element("div", "muted", "Decide later"));
+  if (photo.camera) node.append(element("div", "muted", photo.camera));
+  if (photo.copies > 1) node.append(element("div", "muted", photo.copies + " exact copies"));
+  for (const reason of photo.reasons) node.append(element("div", "reason", reason));
+  const view = element("button", "view", "View");
+  view.setAttribute("aria-label", "View " + photo.name);
+  view.addEventListener("click", () => show(photo));
+  node.append(view);
+  return node;
+}
+function render() {
+  $("progress").textContent = `${data.decided} of ${data.all} photos decided`;
+  const total = data.groups.reduce((sum, group) => sum + group.count, 0);
+  $("groups").replaceChildren(...[{ key: "", title: "All", count: total }, ...data.groups]
+    .map(group => {
+      const button = element("button", "", `${group.title} (${group.count})`);
+      button.setAttribute("aria-pressed", query.group === group.key);
+      button.addEventListener("click", () => filter({ group: group.key }));
+      return button;
+    }));
+  if ($("camera").options.length === 1)
+    $("camera").append(...data.cameras.map(name => new Option(name, name)));
+  $("grid").replaceChildren(...data.photos.map(card));
+  $("empty").hidden = data.total > 0;
+  $("page").textContent = `Page ${data.page} of ${data.pages}`;
+  $("previous").disabled = data.page <= 1;
+  $("next").disabled = data.page >= data.pages;
+  last = null;
+  mark();
+}
+function mark() {
+  for (const node of $("grid").children) {
+    const on = everything || selected.has(node.dataset.id);
+    node.classList.toggle("selected", on);
+    node.firstChild.setAttribute("aria-pressed", on);
+  }
+  const count = everything ? data.total : selected.size;
+  $("count").textContent = `${count} selected`;
+  $("selectAll").textContent = `Select all ${data.total}`;
+  $("selectAll").disabled = $("selectPage").disabled = !data.total;
+  for (const button of document.querySelectorAll("[data-action], #dateForm button"))
+    button.disabled = !count;
+  $("place").disabled = !selected.size || everything;
+  $("actions").hidden = !!placing;
+  $("placing").hidden = !placing;
+  if (placing) $("placingText").textContent =
+    `Click the photo that comes just before ${placing.length === 1 ? "this one" : `these ${placing.length}`}. You can change filters first.`;
+}
+function reset() { selected.clear(); everything = false; }
+function filter(change) {
+  Object.assign(query, { page: 1 }, change);
+  reset();
+  load();
+}
+function choose(index, range) {
+  const id = data.photos[index].id;
+  if (placing) { decide({ action: "place", ids: placing, after: id }); return; }
+  if (everything) {
+    reset();
+    data.photos.forEach(photo => selected.add(photo.id));
+    if (data.pages > 1) say("Only this page is selected now.");
+  }
+  if (range && last !== null) {
+    for (let i = Math.min(last, index); i <= Math.max(last, index); i++)
+      selected.add(data.photos[i].id);
+  } else if (!selected.delete(id)) selected.add(id);
+  last = index;
+  mark();
+}
+const questions = {
+  accept: n => `Use the suggested dates of all ${n} matching photos? Only consistent ` +
+    "dates are used: decided photos, and dates to check, stay as they are.",
+  unknown: n => `Mark the date of all ${n} matching photos as unknown?` + replaced(),
+  deferred: n => `Leave all ${n} matching photos for later?` + replaced(),
+  clear: n => `Clear every decision on all ${n} matching photos?`,
+  date: (n, change) => `Set the date of all ${n} matching photos to ${change.date}?` +
+    replaced(),
+};
+const replaced = () => data.dated ? ` ${data.dated} already decided will be replaced.` : "";
+const decide = change => whileBusy(() => submit(change));
+async function submit(change) {
+  const body = { ...change, revision: data.revision };
+  if (!body.ids) {
+    if (everything) {
+      if (!confirm(questions[change.action](data.total, change))) return;
+      body.filter = data.filters;
+    } else body.ids = [...selected];
+  }
+  await send("api/decide", body, result => {
+    placing = null;
+    return `Saved ${result.changed}.` +
+      (result.skipped ? ` ${result.skipped} left as they were.` : "");
+  });
+}
+function show(photo) {
+  $("large").hidden = false;
+  $("noLarge").hidden = true;
+  $("viewerName").textContent = photo.name;
+  $("large").src = "image/" + encodeURIComponent(photo.id);
+  $("large").alt = photo.name;
+  $("evidence").replaceChildren(...(photo.evidence.length ? photo.evidence :
+    ["No dates recorded"]).map(text => element("div", "", text)));
+  $("viewer").showModal();
+}
+$("large").addEventListener("error", () => {
+  if (!$("large").hasAttribute("src")) return;
+  $("large").hidden = true;
+  $("noLarge").hidden = false;
+});
+$("closeViewer").addEventListener("click", () => $("viewer").close());
+$("viewer").addEventListener("close", () => $("large").removeAttribute("src"));
+$("state").addEventListener("change", event => filter({ state: event.target.value }));
+$("camera").addEventListener("change", event => filter({ camera: event.target.value }));
+let typing;
+$("q").addEventListener("input", event => {
+  clearTimeout(typing);
+  typing = setTimeout(() => filter({ q: event.target.value }), 250);
+});
+// Selections cover one page, so nothing off-screen is changed by surprise.
+$("previous").addEventListener("click", () => { reset(); query.page--; load(); scrollTo(0, 0); });
+$("next").addEventListener("click", () => { reset(); query.page++; load(); scrollTo(0, 0); });
+$("selectPage").addEventListener("click", () => {
+  reset();
+  data.photos.forEach(photo => selected.add(photo.id));
+  mark();
+});
+$("selectAll").addEventListener("click", () => { reset(); everything = true; mark(); });
+$("dateForm").addEventListener("submit", event => {
+  event.preventDefault();
+  decide({ action: "date", date: $("date").value });
+});
+for (const button of document.querySelectorAll("[data-action]"))
+  button.addEventListener("click", () => decide({ action: button.dataset.action }));
+$("place").addEventListener("click", () => {
+  placing = [...selected];
+  say("");
+  mark();
+  $("cancelPlace").focus();
+});
+$("cancelPlace").addEventListener("click", () => { placing = null; mark(); $("place").focus(); });
+$("undo").addEventListener("click", () => whileBusy(() =>
+  send("api/undo", { revision: data.revision },
+    result => `Undid the last change (${result.changed}).`)));
+new ResizeObserver(([entry]) => document.documentElement.style.setProperty(
+  "--bar", `${entry.target.offsetHeight}px`)).observe(document.querySelector(".bar"));
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || $("viewer").open || !data) return;
+  if (event.target.matches("input, select")) return;
+  placing = null;
+  reset();
+  mark();
+});
+load();
+</script>
+</body>
+</html>

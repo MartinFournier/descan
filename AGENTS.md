@@ -40,7 +40,8 @@ Core split into small modules (the split pipeline is `imageio` -> `detect` ->
 - `descan-montage` = `montage.py` — tile a directory of images into one grid.
 - `descan-timeline` = `timeline.py` — date a collection. `dates.py` (partial
   dates), `timeline_index.py` (SQLite schema), `timeline_scan.py` (evidence),
-  `timeline_evidence.py` (trust rules), `timeline_report.py` (HTML).
+  `timeline_evidence.py` (trust rules), `timeline_report.py` (HTML),
+  `timeline_plan.py` (decisions, plan file), `timeline_review.py` (local server).
   Must never write to photos or sidecars.
 - `exiftool.py` — the only way to call exiftool: file names can't become options.
 
