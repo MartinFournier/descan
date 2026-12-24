@@ -19,7 +19,14 @@ def test_build_montage_grid_shape(tmp_path):
 
 
 def test_cli_lists_expected_subcommands():
-    assert set(cli.SUBCOMMANDS) == {"split", "trim", "crop", "rename", "montage"}
+    assert set(cli.SUBCOMMANDS) == {
+        "split",
+        "trim",
+        "crop",
+        "rename",
+        "montage",
+        "timeline",
+    }
 
 
 def test_cli_version(capsys):

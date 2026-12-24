@@ -35,10 +35,16 @@ import logging
 import os
 import re
 import sys
-from datetime import date
 from pathlib import Path
 
 from descan.cliargs import add_recursive
+from descan.dates import (
+    FILENAME_DATE,
+    LEGACY_PLACEHOLDER_DATE,
+    PLACEHOLDER_DATE,
+    parse_date,
+    parse_metadata_date,
+)
 from descan.exiftool import ExiftoolError, read_metadata
 from descan.imageio import HEIF_EXTENSIONS, SUPPORTED_EXTENSIONS, find_input_files
 from descan.safe_rename import (
@@ -57,12 +63,6 @@ from descan.safe_rename import (
 
 # EXIF/XMP tags tried in order for a capture date.
 DATE_TAGS = ["DateTimeOriginal", "CreateDate", "DateCreated", "MediaCreateDate"]
-PLACEHOLDER_DATE = "XXXX-XX-XX"
-LEGACY_PLACEHOLDER_DATE = "0000-00-00"  # written by descan <= 0.1.0
-# An exact date, or one with its trailing digits unknown.
-FILENAME_DATE = re.compile(
-    r"\d{4}-\d{2}-\d{2}|\d{4}-\d{2}-XX|\d{4}-XX-XX|\d{3}X-XX-XX|XXXX-XX-XX"
-)
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -156,33 +156,9 @@ def _clean_once(stem: str, strip_tokens: tuple[str, ...]) -> str:
 
 def is_filename_date(text: str) -> bool:
     """A real date in a filename form: not ``1994-13-45``."""
-    known = text.split("-X")[0]
-    return bool(FILENAME_DATE.fullmatch(text)) and (
-        "X" in known or parse_metadata_date(known) is not None
+    return text == PLACEHOLDER_DATE or (
+        bool(FILENAME_DATE.fullmatch(text)) and parse_date(text) is not None
     )
-
-
-def parse_metadata_date(value: object) -> str | None:
-    """
-    Convert a raw EXIF/XMP date to a filename date, keeping its precision.
-
-    ``1994:08:28 10:00:00`` -> ``1994-08-28``; ``1994`` -> ``1994-XX-XX``.
-    """
-    match = re.fullmatch(
-        r"(\d{4})(?:[:-](\d{2})(?:[:-](\d{2}))?)?(?:[ TZ].*)?", str(value).strip()
-    )
-    if not match:
-        return None
-    year, month, day = (int(part or 0) for part in match.groups())
-    try:
-        date(year, month or 1, day or 1)
-    except ValueError:  # e.g. 0000:00:00
-        return None
-    if not month:
-        return f"{year:04d}-XX-XX"
-    if not day:
-        return f"{year:04d}-{month:02d}-XX"
-    return f"{year:04d}-{month:02d}-{day:02d}"
 
 
 def read_dates(sources: list[Path], tags: list[str] = DATE_TAGS) -> dict[Path, str]:

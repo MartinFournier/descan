@@ -38,6 +38,10 @@ Core split into small modules (the split pipeline is `imageio` -> `detect` ->
   Every move goes through `safe_rename.py`: never overwrite, and keep a record so
   an interrupted run can be undone. Never call `Path.rename` on photos elsewhere.
 - `descan-montage` = `montage.py` — tile a directory of images into one grid.
+- `descan-timeline` = `timeline.py` — date a collection. `dates.py` (partial
+  dates), `timeline_index.py` (SQLite schema), `timeline_scan.py` (evidence).
+  Must never write to photos or sidecars.
+- `exiftool.py` — the only way to call exiftool: file names can't become options.
 
 ## Environment gotchas
 
