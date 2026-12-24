@@ -3,6 +3,7 @@
 Work out when each photo in a collection was taken.
 
     descan-timeline scan ~/Photos      # index dates and thumbnails
+    descan-timeline report ~/Photos    # contact sheets of what was found
 
 Never writes to photos or sidecars. The index lives outside the photo folder
 (``~/.local/share/descan/`` unless ``--index`` is given) and stays on this machine.
@@ -16,6 +17,8 @@ import shlex
 import shutil
 import sqlite3
 import sys
+import webbrowser
+from datetime import date
 from pathlib import Path
 
 from descan.exiftool import ExiftoolError
@@ -56,6 +59,12 @@ def parse_arguments() -> argparse.Namespace:
         metavar="OLD",
         help="The photo folder used to be here: keep its index and decisions.",
     )
+    report = commands.add_parser(
+        "report",
+        parents=[common],
+        help="Write HTML contact sheets of the date evidence.",
+    )
+    report.add_argument("--open", action="store_true", help="Open it in a browser.")
     return parser.parse_args()
 
 
@@ -101,6 +110,20 @@ def run_scan(photos: Path, directory: Path, moved_from: Path | None) -> int:
     return 0
 
 
+def run_report(directory: Path, open_browser: bool) -> int:
+    from descan.timeline_report import write_report
+
+    db = open_index(directory)
+    try:
+        first = write_report(db, directory, date.today())
+    finally:
+        db.close()
+    logging.info("Report: %s", first)
+    if open_browser:
+        webbrowser.open(first.as_uri())
+    return 0
+
+
 def main() -> int:
     args = parse_arguments()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -110,6 +133,8 @@ def main() -> int:
         return 2
     directory = (args.index or default_index_directory(photos)).expanduser().resolve()
     try:
+        if args.command == "report":
+            return run_report(directory, args.open)
         return run_scan(photos, directory, args.moved_from)
     except (OSError, ValueError, sqlite3.Error, ExiftoolError) as error:
         logging.error("%s", error)

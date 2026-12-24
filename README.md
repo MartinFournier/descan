@@ -103,6 +103,7 @@ time (not checked on Windows).
 
 ```bash
 descan-timeline scan ~/Photos        # index dates and thumbnails; re-run to update
+descan-timeline report ~/Photos --open   # contact sheets
 ```
 
 Collects every date each photo and its sidecar carry, keeping conflicting values
@@ -111,6 +112,9 @@ machine. The index lives in `~/.local/share/descan/` (or `--index DIR`). Photos 
 recognised by their image data, so renaming or editing metadata is fine.
 Interrupted scans resume. Needs `exiftool`. If you move the photo folder, run `scan`
 once with `--moved-from OLD` to keep its index and decisions.
+
+The report sorts photos into camera dates, dates found only in a sidecar, dates to
+check (conflicts, scanner dates, reset clocks), and undated.
 
 ## Development
 
