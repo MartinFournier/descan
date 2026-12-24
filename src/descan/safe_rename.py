@@ -139,6 +139,18 @@ def find_sidecars(images: list[Path]) -> Sidecars:
     return Sidecars(sidecars, shared, loose, sorted(set(behind)))
 
 
+def main_sidecars(images: list[Path]) -> dict[Path, Path | None]:
+    """The sidecar that describes each image, shared ones included."""
+    found = find_sidecars(images)
+    return {
+        image: next(
+            (sidecar for sidecar in found.of[image] if describes(sidecar, image)),
+            found.shared.get(image),
+        )
+        for image in images
+    }
+
+
 def target_sidecar(sidecar: Path, image: Path, new_image: Path) -> Path:
     """Map a sidecar to the renamed image, preserving its naming form."""
     body, extension = sidecar.name[:-4], sidecar.name[-4:]

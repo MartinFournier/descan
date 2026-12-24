@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import subprocess
+import tempfile
 from pathlib import Path
 
 RETRIES = 100  # more missing answers than this isn't about odd names
+PIXEL = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAA"
+    "AABJRU5ErkJggg=="
+)
 
 
 class ExiftoolError(RuntimeError):
@@ -41,6 +47,15 @@ def read_metadata(paths: list[Path], *options: str) -> dict[Path, dict]:
             f"exiftool gave no answer for {len(missing)} file(s), first: {missing[0]}"
         )
     return found
+
+
+def require_image_hash() -> None:
+    """Photos are recognised by ImageDataHash, which old versions don't have."""
+    with tempfile.TemporaryDirectory() as folder:
+        sample = Path(folder, "sample.png")
+        sample.write_bytes(PIXEL)
+        if "ImageDataHash" not in read_metadata([sample], "-ImageDataHash")[sample]:
+            raise ExiftoolError("This exiftool doesn't know ImageDataHash: update it.")
 
 
 def _is_plain(path: Path) -> bool:

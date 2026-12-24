@@ -22,11 +22,11 @@ python -m venv .venv
 .venv/bin/pip install -e .
 ```
 
-Installs the `descan-split`, `descan-trim`, `descan-crop`, `descan-rename`, and
-`descan-montage` commands, plus a unified `descan <command>` dispatcher
+Installs the `descan-split`, `descan-trim`, `descan-crop`, `descan-rename`,
+`descan-montage`, and `descan-timeline` commands, plus a unified `descan <command>` dispatcher
 (`descan --version`, `descan --help`). Python 3.14 (see `.python-version`); the
-YuNet model ships inside the package. `descan-rename` also needs the `exiftool`
-system package on PATH.
+YuNet model ships inside the package. `descan-rename` and `descan-timeline` also
+need the `exiftool` system package on PATH.
 
 ## `descan-split`
 
@@ -98,6 +98,19 @@ No file is ever overwritten. If a rename is interrupted, `descan-rename ~/Out
 --recover` puts every file back under its old name. A photo that shares a sidecar
 with another file is skipped and reported. Only one rename of a folder can run at a
 time (not checked on Windows).
+
+## `descan-timeline`
+
+```bash
+descan-timeline scan ~/Photos        # index dates and thumbnails; re-run to update
+```
+
+Collects every date each photo and its sidecar carry, keeping conflicting values
+apart. Read-only: photos and sidecars are never modified, and nothing leaves your
+machine. The index lives in `~/.local/share/descan/` (or `--index DIR`). Photos are
+recognised by their image data, so renaming or editing metadata is fine.
+Interrupted scans resume. Needs `exiftool`. If you move the photo folder, run `scan`
+once with `--moved-from OLD` to keep its index and decisions.
 
 ## Development
 

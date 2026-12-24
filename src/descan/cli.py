@@ -13,6 +13,7 @@ SUBCOMMANDS = {
     "crop": "descan.manualcrop",
     "rename": "descan.rename_photos",
     "montage": "descan.montage",
+    "timeline": "descan.timeline",
 }
 
 USAGE = (
