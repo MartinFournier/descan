@@ -235,7 +235,7 @@ def test_export_without_decisions_keeps_the_old_plan(setup):
     assert plan.read_text() == "earlier"
     review.decide({"action": "unknown", "ids": ["scan1"]})
     assert run_export(ROOT, directory, None) == 0
-    assert P.read_plan(plan) == {"scan1": P.Decision("unknown")}
+    assert P.read_plan(plan)[0] == {"scan1": P.Decision("unknown")}
 
 
 def test_export_never_replaces_other_files(setup, tmp_path):
@@ -298,7 +298,9 @@ def test_plan_is_deterministic_and_round_trips(tmp_path):
     assert P.write_plan(first, decisions, {"a": "été.jpg"}) == 2
     P.write_plan(second, dict(reversed(decisions.items())), {"a": "été.jpg"})
     assert first.read_bytes() == second.read_bytes()
-    assert P.read_plan(first) == {"a": decisions["a"], "b": decisions["b"]}
+    plan, names = P.read_plan(first)
+    assert plan == {"a": decisions["a"], "b": decisions["b"]}
+    assert names == {"a": "été.jpg"}
 
 
 @pytest.mark.parametrize(
@@ -308,11 +310,39 @@ def test_plan_is_deterministic_and_round_trips(tmp_path):
         [{"id": "a", "status": "unknown"}, {"id": "a", "status": "unknown"}],
         [{"id": "a", "after": "b"}, {"id": "b", "after": "a"}],
         [{"status": "unknown"}],
+        [{"id": "a", "after": ["b"]}],
+        [{"id": "a", "after": 5}],
+        [{"id": "a", "staus": "unknown"}],
+        [{"id": "a", "status": "unknown", "Date": "1994"}],
+        ["a"],
+        [{"id": "a", "file": "a.jpg"}],
+        [{"id": "a", "status": "dated", "date": "2994"}],
+        [{"id": "a", "status": "dated", "date": "1994/2994"}],
+        {},
+        "",
     ],
 )
 def test_bad_plans_are_refused(tmp_path, photos):
     path = tmp_path / "plan.json"
     path.write_text(json.dumps({"version": 1, "photos": photos}))
+    with pytest.raises(ValueError):
+        P.read_plan(path)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        '{"version": 1, "photos": [{"id": "a", "status": "unknown", "id": "b"}]}',
+        '{"version": 1, "photos": [], "photos": []}',
+        '{"version": 1, "photos": [], "extra": 1}',
+        '{"version": 2, "photos": []}',
+        '{"version": 1, "photos": ' + "[" * 200_000,
+        "[]",
+    ],
+)
+def test_malformed_plan_files_are_refused(tmp_path, content):
+    path = tmp_path / "plan.json"
+    path.write_text(content)
     with pytest.raises(ValueError):
         P.read_plan(path)
 
