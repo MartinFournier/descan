@@ -12,6 +12,8 @@ project follows [Semantic Versioning](https://semver.org/).
   thumbnails. Adds the `pillow-heif` dependency.
 - `descan-timeline report`: HTML contact sheets grouped by how far each date can
   be trusted.
+- `descan-timeline review` and `export`: decide dates, ranges and placements in a
+  local browser page and save them as a plan file.
 
 ### Changed
 

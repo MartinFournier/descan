@@ -1,0 +1,379 @@
+"""``descan timeline review``: decide dates in a browser, on this machine only."""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import secrets
+import sqlite3
+import threading
+import unicodedata
+from collections import Counter
+from collections.abc import Mapping
+from dataclasses import replace
+from datetime import date
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qsl, unquote, urlsplit
+
+from descan.dates import format_range, is_plausible, parse_date
+from descan.timeline_evidence import GROUPS, assess, load_photos
+from descan.timeline_index import thumbnail_path
+from descan.timeline_plan import Decision, find_cycle, load_decisions, save_decisions
+from descan.timeline_scan import is_unchanged, render_thumbnail
+
+PAGE_SIZE = 100
+LARGE_SIZE = 1800
+# Dates that may be approved without being looked at, once they agree.
+BULK_GROUPS = ("camera", "sidecar")
+MAX_BODY = 8_000_000  # every id of a very large collection
+PAGE = Path(__file__).resolve().parent / "assets" / "timeline_review.html"
+
+
+class ReviewError(ValueError):
+    """A request the reviewer can correct; the message is shown to them."""
+
+
+class StaleError(ReviewError):
+    """The page shows an older state than the one the request would change."""
+
+
+def _folded(text: str) -> str:
+    return unicodedata.normalize("NFC", text).casefold()
+
+
+class Review:
+    """Review state. Evidence is fixed for the session; decisions save at once."""
+
+    def __init__(self, db: sqlite3.Connection, directory: Path, root: Path) -> None:
+        self.db = db
+        self.directory = directory
+        self.lock = threading.Lock()
+        self.decisions = load_decisions(db)
+        self.history: list[dict[str, Decision]] = []
+        self.revision = 0  # goes up with every change, so stale pages are noticed
+        self.today = today = date.today()
+        judged = [(photo, assess(photo, today)) for photo in load_photos(db)]
+        self.photos = {photo.id: photo for photo, _ in judged}
+        self.assessments = {photo.id: result for photo, result in judged}
+        self.stamps = dict(db.execute("SELECT path, stamp FROM file"))
+        self.names = {
+            photo.id: (
+                path.relative_to(root) if path.is_relative_to(root) else path
+            ).as_posix()
+            for photo in self.photos.values()
+            for path in photo.paths[:1]
+        }
+
+    def _state(self, photo_id: str) -> str:
+        decision = self.decisions.get(photo_id, Decision())
+        if decision.status == "deferred":
+            return "deferred"
+        return "done" if decision.status or decision.after else "open"
+
+    def _has_date(self, photo_id: str) -> bool:
+        decision = self.decisions.get(photo_id, Decision())
+        return decision.status in ("dated", "unknown")
+
+    def large(self, photo_id: str) -> bytes:
+        """The picture, unless another file took its place since the scan."""
+        for path in self.photos[photo_id].paths:
+            if is_unchanged(path, self.stamps[str(path)]):
+                return render_thumbnail(path, LARGE_SIZE)
+        raise FileNotFoundError(photo_id)
+
+    def matching(self, query: Mapping[str, str]) -> list[str]:
+        group, state = query.get("group", ""), query.get("state", "open")
+        camera, text = query.get("camera", ""), _folded(query.get("q", ""))
+        found = [
+            photo_id
+            for photo_id, photo in self.photos.items()
+            if (not group or self.assessments[photo_id].group == group)
+            and (state == "all" or self._state(photo_id) == state)
+            and (not camera or photo.camera == camera)
+            and (not text or text in _folded(self.names[photo_id]))
+        ]
+        return sorted(found, key=self._order)
+
+    def _order(self, photo_id: str) -> tuple[str, str]:
+        """By decided date, else the suggested one, so neighbours are comparable."""
+        decision = self.decisions.get(photo_id, Decision())
+        suggested = self.assessments[photo_id].suggested
+        shown = decision.date if decision.status in ("dated", "unknown") else suggested
+        return shown or "", self.names[photo_id]
+
+    def _describe(self, photo_id: str) -> dict:
+        photo, result = self.photos[photo_id], self.assessments[photo_id]
+        decision = self.decisions.get(photo_id, Decision())
+        return {
+            "id": photo_id,
+            "name": self.names[photo_id],
+            "copies": len(photo.paths),
+            "camera": photo.camera,
+            "suggested": result.suggested,
+            "reasons": result.reasons,
+            "status": decision.status,
+            "date": decision.date,
+            "after": self.names.get(decision.after or "", decision.after),
+            "thumb": thumbnail_path(self.directory, photo_id).exists(),
+            "evidence": [
+                f"{e.source} {e.tag}: {e.raw}"
+                for e in photo.evidence
+                if e.kind != "filesystem"
+            ],
+        }
+
+    def listing(self, query: Mapping[str, str]) -> dict:
+        with self.lock:
+            found = self.matching(query)
+            pages = max(1, -(-len(found) // PAGE_SIZE))
+            raw = query.get("page", "1")
+            number = min(max(int(raw) if raw.isdecimal() else 1, 1), pages)
+            start = (number - 1) * PAGE_SIZE
+            state = query.get("state", "open")
+            totals = Counter(
+                self.assessments[p].group
+                for p in self.photos
+                if state in ("all", self._state(p))
+            )
+            return {
+                "revision": self.revision,
+                "total": len(found),
+                "dated": sum(self._has_date(p) for p in found),
+                "page": number,
+                "pages": pages,
+                "groups": [
+                    {"key": key, "title": title, "count": totals[key]}
+                    for key, title in GROUPS.items()
+                ],
+                "cameras": sorted({p.camera for p in self.photos.values() if p.camera}),
+                "decided": sum(self._state(p) == "done" for p in self.photos),
+                "all": len(self.photos),
+                "canUndo": bool(self.history),
+                "photos": [self._describe(p) for p in found[start : start + PAGE_SIZE]],
+            }
+
+    def decide(self, request: dict) -> dict:
+        with self.lock:
+            self._check_revision(request)
+            if "filter" in request:
+                ids = self.matching(request["filter"])
+            else:
+                ids = list(dict.fromkeys(request.get("ids", [])))
+            if not ids or any(photo_id not in self.photos for photo_id in ids):
+                raise ReviewError("Select at least one photo.")
+
+            changes = self._changes(request, ids)
+            changes = {
+                key: value
+                for key, value in changes.items()
+                if value != self.decisions.get(key, Decision())
+            }
+            if changes:
+                self.history.append(self._apply(changes))
+            return {"changed": len(changes), "skipped": len(ids) - len(changes)}
+
+    def _check_revision(self, request: dict) -> None:
+        # A filter names photos the page may not show, so there it's required.
+        assumed = None if "filter" in request else self.revision
+        if request.get("revision", assumed) != self.revision:
+            raise StaleError("The list had changed, so nothing was saved. Try again.")
+
+    def _accept(
+        self, current: Mapping[str, Decision], shown: Mapping[str, str] | None
+    ) -> dict[str, Decision]:
+        """
+        Approve suggestions, without ever replacing a decision.
+
+        With a filter (``shown``) most photos weren't on screen, so anything that
+        needs a look is left out.
+        """
+        if shown is None and len(current) > PAGE_SIZE:
+            raise ReviewError("Approve one page at a time.")
+        changes = {}
+        for key, old in current.items():
+            result = self.assessments[key]
+            span = parse_date(result.suggested or "")
+            if old.status in ("dated", "unknown") or not span:
+                continue
+            if shown is not None and (
+                result.group not in BULK_GROUPS
+                or old.after
+                or (old.status == "deferred" and shown.get("state") != "deferred")
+            ):
+                continue
+            if is_plausible(span, self.today):
+                changes[key] = replace(old, status="dated", date=format_range(span))
+        if not changes:
+            raise ReviewError(
+                "None of these can be approved together. Go through them page by page."
+                if shown is not None
+                else "These are already decided, or have no usable suggestion."
+            )
+        return changes
+
+    def _changes(self, request: dict, ids: list[str]) -> dict[str, Decision]:
+        action = request.get("action")
+        current = {key: self.decisions.get(key, Decision()) for key in ids}
+        if action == "date":
+            span = parse_date(str(request.get("date", "")))
+            if not span:
+                raise ReviewError("Use a date like 1994, 1994-08-28 or 1993/1996.")
+            if not is_plausible(span, self.today):
+                raise ReviewError(f"No photo can be from {request['date']}.")
+            text = format_range(span)
+            return {
+                key: replace(old, status="dated", date=text)
+                for key, old in current.items()
+            }
+        if action == "accept":
+            return self._accept(current, request.get("filter"))
+        if action in ("unknown", "deferred"):
+            return {
+                key: replace(old, status=action, date=None)
+                for key, old in current.items()
+            }
+        if action == "clear":
+            return dict.fromkeys(ids, Decision())
+        if action == "place":
+            anchor = request.get("after")
+            if anchor not in self.photos or anchor in ids:
+                raise ReviewError("Pick a photo outside the selection.")
+            changes = {key: replace(old, after=anchor) for key, old in current.items()}
+            merged = {**self.decisions, **changes}
+            if find_cycle({key: value.after for key, value in merged.items()}):
+                raise ReviewError("That photo is itself placed after one of these.")
+            return changes
+        raise ReviewError("Unknown action.")
+
+    def _apply(self, changes: Mapping[str, Decision]) -> dict[str, Decision]:
+        previous = {key: self.decisions.get(key, Decision()) for key in changes}
+        save_decisions(self.db, changes)
+        self.decisions.update(changes)
+        self.revision += 1
+        return previous
+
+    def undo(self, request: dict) -> dict:
+        with self.lock:
+            self._check_revision(request)
+            if not self.history:
+                raise ReviewError("Nothing to undo.")
+            previous = self.history[-1]
+            self._apply(previous)
+            self.history.pop()
+            return {"changed": len(previous)}
+
+
+def make_server(review: Review, port: int = 0) -> tuple[ThreadingHTTPServer, str]:
+    """Return a loopback-only server and its URL, which holds a secret."""
+    token = secrets.token_urlsafe(24)
+    template = PAGE.read_text(encoding="utf-8")
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:
+            pass  # requests carry the secret and photo names
+
+        def reply(
+            self, body: bytes, kind: str, status: int = 200, policy: str = ""
+        ) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header(
+                "Content-Security-Policy",
+                f"default-src 'none'; frame-ancestors 'none'; {policy}",
+            )
+            self.end_headers()
+            self.wfile.write(body)
+
+        def json(self, value: object, status: int = 200) -> None:
+            self.reply(json.dumps(value).encode(), "application/json", status)
+
+        def route(self) -> str | None:
+            """Path below the secret, or None when the request isn't ours."""
+            # A foreign Host means another site's name was pointed at us.
+            if self.headers.get("Host") not in (
+                f"127.0.0.1:{bound_port}",
+                f"localhost:{bound_port}",
+            ):
+                return None
+            match = re.match(r"/([^/]+)/(.*)$", urlsplit(self.path).path)
+            if not match or not secrets.compare_digest(
+                match[1].encode(), token.encode()
+            ):
+                return None
+            return unquote(match[2])
+
+        def do_GET(self) -> None:
+            route = self.route()
+            if route == "":
+                nonce = secrets.token_urlsafe(16)
+                policy = (
+                    f"img-src 'self' data:; connect-src 'self'; "
+                    f"style-src 'nonce-{nonce}'; script-src 'nonce-{nonce}'"
+                )
+                html = template.replace("__NONCE__", nonce)
+                self.reply(html.encode(), "text/html; charset=utf-8", 200, policy)
+            elif route == "api/photos":
+                query = dict(parse_qsl(urlsplit(self.path).query))
+                self.json(review.listing(query))
+            elif route and route.startswith(("thumb/", "image/")):
+                kind, _, photo_id = route.partition("/")
+                self.send_picture(kind, photo_id)
+            else:
+                self.json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
+
+        def send_picture(self, kind: str, photo_id: str) -> None:
+            try:
+                if photo_id not in review.photos:
+                    raise FileNotFoundError(photo_id)
+                if kind == "thumb":
+                    data = thumbnail_path(review.directory, photo_id).read_bytes()
+                else:
+                    data = review.large(photo_id)
+            except Exception:  # missing or undecodable: the page shows a note
+                self.json({"error": "No preview"}, HTTPStatus.NOT_FOUND)
+                return
+            self.reply(data, "image/jpeg")
+
+        def do_POST(self) -> None:
+            route = self.route()
+            size = self.headers.get("Content-Length", "")
+            if route not in ("api/decide", "api/undo"):
+                self.json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
+                return
+            if (
+                self.headers.get("Content-Type") != "application/json"
+                or not size.isdecimal()
+                or int(size) > MAX_BODY
+            ):
+                self.json({"error": "Bad request"}, HTTPStatus.BAD_REQUEST)
+                return
+            try:
+                request = json.loads(self.rfile.read(int(size)))
+                self.json(
+                    review.undo(request)
+                    if route == "api/undo"
+                    else review.decide(request)
+                )
+            except StaleError as error:
+                self.json({"error": str(error), "stale": True}, HTTPStatus.CONFLICT)
+            except ReviewError as error:
+                self.json({"error": str(error)}, HTTPStatus.CONFLICT)
+            except (ValueError, TypeError, AttributeError):
+                self.json({"error": "Bad request"}, HTTPStatus.BAD_REQUEST)
+            except sqlite3.Error as error:
+                logging.error("Could not save: %s", error)
+                self.json(
+                    {"error": f"Could not save: {error}"},
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                )
+
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    bound_port = server.server_port
+    return server, f"http://127.0.0.1:{bound_port}/{token}/"
