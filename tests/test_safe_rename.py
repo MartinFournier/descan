@@ -55,11 +55,7 @@ def write(folder, *names):
 
 def prefix():
     """``p`` or ``seq``, whichever this version writes."""
-    return (
-        "seq"
-        if R.split_applied_prefix(PLACED.format("seq", 1)[:-4], "Person")[0]
-        else "p"
-    )
+    return "seq" if R.split_applied_prefix(PLACED.format("seq", 1)[:-4])[0] else "p"
 
 
 class Stop(Exception):

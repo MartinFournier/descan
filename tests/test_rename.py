@@ -1,4 +1,30 @@
+import shutil
+import subprocess
+import sys
+
+import cv2
+import numpy as np
+import pytest
+
 from descan import rename_photos as R
+
+needs_exiftool = pytest.mark.skipif(
+    shutil.which("exiftool") is None, reason="needs exiftool"
+)
+
+
+def make_photo(path, *tags):
+    path.write_bytes(cv2.imencode(".jpg", np.zeros((16, 16, 3), np.uint8))[1].tobytes())
+    if tags:
+        subprocess.run(
+            ["exiftool", "-q", "-overwrite_original", *tags, str(path)], check=True
+        )
+
+
+def run_rename(monkeypatch, folder, *args):
+    monkeypatch.setattr(sys, "argv", ["descan-rename", str(folder), "--apply", *args])
+    assert R.main() == 0
+    return sorted(path.name for path in folder.iterdir())
 
 
 def test_clean_original_basic():
@@ -23,13 +49,13 @@ def test_clean_original_empty_falls_back():
 
 
 def test_split_applied_prefix_roundtrip():
-    date, base = R.split_applied_prefix("2012-01-01__Person_p084__beach", "Person")
+    date, base = R.split_applied_prefix("2012-01-01__Person_p084__beach")
     assert date == "2012-01-01"
     assert base == "beach"
 
 
 def test_split_applied_prefix_none_when_not_applied():
-    date, base = R.split_applied_prefix("nick_beach_p01", "Person")
+    date, base = R.split_applied_prefix("nick_beach_p01")
     assert date is None
     assert base == "nick_beach_p01"
 
@@ -41,3 +67,82 @@ def test_target_sidecar_forms(tmp_path):
     base = tmp_path / "old.xmp"
     assert R.target_sidecar(full, image, new_image).name == "new.png.xmp"
     assert R.target_sidecar(base, image, new_image).name == "new.xmp"
+
+
+def test_parse_metadata_date_keeps_precision():
+    assert R.parse_metadata_date("1994:08:28 10:00:00-05:00") == "1994-08-28"
+    assert R.parse_metadata_date("1994:08") == "1994-08-XX"
+    assert R.parse_metadata_date(1994) == "1994-XX-XX"  # exiftool emits a number
+    assert R.parse_metadata_date("1994:00:00") == "1994-XX-XX"
+
+
+def test_parse_metadata_date_rejects_invalid():
+    for value in (None, "", "0000:00:00 00:00:00", "1994:13:01", "19940828"):
+        assert R.parse_metadata_date(value) is None
+
+
+def test_split_applied_prefix_partial_and_placeholder_dates():
+    split = R.split_applied_prefix
+    assert split("1994-XX-XX__Person_p1000__beach") == ("1994-XX-XX", "beach")
+    assert split("0000-00-00__Person_p001__beach") == (None, "beach")
+    assert split("XXXX-XX-XX__Person_p001__beach") == (None, "beach")
+
+
+@needs_exiftool
+def test_rename_partial_dates_sort_after_exact(tmp_path, monkeypatch):
+    make_photo(tmp_path / "exact.jpg", "-DateTimeOriginal=1994:12:31 10:00:00")
+    make_photo(tmp_path / "année.jpg", "-XMP-photoshop:DateCreated=1994")
+    make_photo(tmp_path / "none.jpg")
+    expected = [
+        "1994-12-31__Person_p001__exact.jpg",
+        "1994-XX-XX__Person_p002__année.jpg",
+        "XXXX-XX-XX__Person_p003__none.jpg",
+    ]
+    assert run_rename(monkeypatch, tmp_path) == expected
+    assert run_rename(monkeypatch, tmp_path) == expected  # idempotent
+
+
+def test_rename_fallback_replaces_legacy_placeholder(tmp_path, monkeypatch):
+    make_photo(tmp_path / "0000-00-00__Person_p001__beach.jpg")
+    names = run_rename(monkeypatch, tmp_path, "--fallback-date", "1994-XX-XX")
+    assert names == ["1994-XX-XX__Person_p001__beach.jpg"]
+
+
+def test_rename_reports_filename_only_date(tmp_path, monkeypatch, caplog):
+    caplog.set_level("INFO")
+    make_photo(tmp_path / "1994-01-01__Person_p001__beach.jpg")
+    names = run_rename(monkeypatch, tmp_path)
+    assert names == ["1994-01-01__Person_p001__beach.jpg"]
+    assert "1/1 image(s) had no capture date; kept the unverified" in caplog.text
+
+
+def test_rename_widens_index_and_keeps_order(tmp_path, monkeypatch):
+    make_photo(tmp_path / "XXXX-XX-XX__Person_p999__a.jpg")
+    make_photo(tmp_path / "XXXX-XX-XX__Person_p1000__b.jpg")
+    assert run_rename(monkeypatch, tmp_path, "--start", "999") == [
+        "XXXX-XX-XX__Person_p0999__a.jpg",
+        "XXXX-XX-XX__Person_p1000__b.jpg",
+    ]
+
+
+def test_clean_original_leaves_nothing_for_the_next_run():
+    assert R.clean_original("beach_1_3x") == "beach"
+
+
+def test_fallback_date_must_exist(tmp_path, monkeypatch):
+    make_photo(tmp_path / "a.jpg")
+    for wrong in ("1994-13-45", "1994-13-XX", "0000-00-00", "94-01-01"):
+        monkeypatch.setattr(sys, "argv", ["x", str(tmp_path), "--fallback-date", wrong])
+        assert R.main() == 2
+    for right in ("1994-02-28", "1994-02-XX", "1994-XX-XX", "199X-XX-XX"):
+        assert R.is_filename_date(right)
+
+
+def test_a_new_name_replaces_the_old_prefix(tmp_path, monkeypatch):
+    make_photo(tmp_path / "beach.jpg")
+    make_photo(tmp_path / "line\nbreak.jpg")
+    monkeypatch.setattr(R, "read_dates", lambda *_: {})
+    first = run_rename(monkeypatch, tmp_path)
+    assert run_rename(monkeypatch, tmp_path) == first
+    renamed = run_rename(monkeypatch, tmp_path, "--name", "Gran")
+    assert renamed == [name.replace("Person", "Gran") for name in first]
