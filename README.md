@@ -87,8 +87,11 @@ capture-date order. Date comes from each photo's `.xmp` sidecar (or EXIF) via
 `exiftool`, and the sidecar is renamed alongside. The name is cleaned: crop
 suffixes (`_pNN`), sheet markers (`2x/3x`), and trailing `_1` are stripped, so
 `3x_beach_p02` becomes `beach`; `--strip TOKEN` removes extra tokens (e.g.
-`--strip nickname`). Undated files use `--fallback-date` (or `0000-00-00`) and are
-reported. Re-running is idempotent and re-sequences after adds or deletes.
+`--strip nickname`). Unknown date digits are written as `X` (`1994-08-XX`,
+`1994-XX-XX`) and sort after exact dates. Undated files use `--fallback-date`
+(or `XXXX-XX-XX`) and are reported. Re-running is idempotent and re-sequences
+after adds or deletes; a date found only in the filename is kept but reported as
+unverified. `pNNN` widens past 999 photos.
 
 No file is ever overwritten. If a rename is interrupted, `descan-rename ~/Out
 --recover` puts every file back under its old name. A photo that shares a sidecar

@@ -5,8 +5,20 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- `descan-rename`: undated files get `XXXX-XX-XX` (sorts last) instead of
+  `0000-00-00`; existing `0000-00-00` prefixes migrate on the next `--apply`.
+- `descan-rename`: `pNNN` widens past 999 photos so names sort in order.
+- `descan-rename`: `--fallback-date` accepts partial dates (`1994-XX-XX`).
+
 ### Fixed
 
+- `descan-rename`: year- or month-only metadata no longer gets an invented day.
+- `descan-rename`: `--fallback-date` now applies to files previously renamed
+  with a placeholder date.
+- `descan-rename`: dates known only from the filename are reported as unverified.
+- `descan-rename`: large folders no longer fail with "Argument list too long".
 - `descan-rename` could overwrite photos or darktable edits: when run again after an
   interruption, or when a deleted photo's sidecar was left behind. It now never
   overwrites a file, undoes a failed run, and refuses to start after an interrupted

@@ -16,8 +16,12 @@ from re-splits), the ``2x/3x/4x/6x`` sheet markers, trailing split indices
 
 Re-running is safe: an already-applied ``DATE__Name_pNNN__`` prefix is stripped
 before rebuilding (no stacking), the date is re-read from the sidecar (a prior
-in-name date is used only as a fallback), and ``pNNN`` is renumbered over the
-current set, so adding or deleting files just re-sequences them.
+in-name date is kept, and reported, only when there is no metadata date), and
+``pNNN`` is renumbered over the current set, so adding or deleting files just
+re-sequences them. It widens past 999 photos so names still sort in order.
+
+Unknown date digits are written as ``X`` (EDTF, ISO 8601-2): ``1994-08-XX``,
+``1994-XX-XX``, ``XXXX-XX-XX``. They sort after exact dates in the same period.
 
 Dry-run by default; pass --apply to actually rename. Nothing is ever overwritten,
 and ``--recover`` puts every file back if a run was cut short.
@@ -26,15 +30,15 @@ and ``--recover`` puts every file back if a run was cut short.
 from __future__ import annotations
 
 import argparse
-import json
 import logging
 import os
 import re
-import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 
 from descan.cliargs import add_recursive
+from descan.exiftool import ExiftoolError, read_metadata
 from descan.imageio import find_input_files
 from descan.safe_rename import (
     JOURNAL,
@@ -52,7 +56,12 @@ from descan.safe_rename import (
 
 # EXIF/XMP tags tried in order for a capture date.
 DATE_TAGS = ["DateTimeOriginal", "CreateDate", "DateCreated", "MediaCreateDate"]
-PLACEHOLDER_DATE = "0000-00-00"
+PLACEHOLDER_DATE = "XXXX-XX-XX"
+LEGACY_PLACEHOLDER_DATE = "0000-00-00"  # written by descan <= 0.1.0
+# An exact date, or one with its trailing digits unknown.
+FILENAME_DATE = re.compile(
+    r"\d{4}-\d{2}-\d{2}|\d{4}-\d{2}-XX|\d{4}-XX-XX|\d{3}X-XX-XX|XXXX-XX-XX"
+)
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -74,8 +83,9 @@ def parse_arguments() -> argparse.Namespace:
         "--fallback-date",
         default=None,
         metavar="YYYY-MM-DD",
-        help="Date for files with no capture date. "
-        f"Without it, undated files get {PLACEHOLDER_DATE} and sort first.",
+        help="Date for files with no capture date; X marks unknown digits "
+        "(e.g. 1994-XX-XX). "
+        f"Without it, undated files get {PLACEHOLDER_DATE} and sort last.",
     )
     parser.add_argument(
         "--start", type=int, default=1, help="First pNNN index. Default: 1."
@@ -94,23 +104,37 @@ def parse_arguments() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def split_applied_prefix(stem: str, name: str) -> tuple[str | None, str]:
+def split_applied_prefix(stem: str) -> tuple[str | None, str]:
     """
-    Undo a prefix this script already applied, so re-runs are idempotent.
+    Undo a prefix this script applied, under any --name, so none are stacked.
 
     ``2012-01-01__Person_p084__beach`` -> ("2012-01-01", "beach").
-    Returns (date-or-None, remaining-stem).
+    Returns (date-or-None, remaining-stem). A placeholder is not a date.
     """
-    match = re.match(
-        rf"^(\d{{4}}-\d{{2}}-\d{{2}})__{re.escape(name)}_p\d+__(.*)$", stem, re.DOTALL
+    match = re.match(rf"({FILENAME_DATE.pattern})__.+?_p\d+__(.*)", stem, re.DOTALL)
+    if not match:
+        return None, stem
+    applied_date, base = match.groups()
+    if applied_date in (PLACEHOLDER_DATE, LEGACY_PLACEHOLDER_DATE):
+        return None, base
+    return applied_date, base
+
+
+def tie_key(image: Path) -> str:
+    """Name sort key that keeps already-applied p999 before p1000."""
+    return re.sub(
+        r"_p(\d+)__", lambda m: f"_p{int(m[1]):09d}__", image.name.casefold(), count=1
     )
-    if match:
-        return match.group(1), match.group(2)
-    return None, stem
 
 
 def clean_original(stem: str, strip_tokens: tuple[str, ...] = ()) -> str:
     """Strip crop suffixes, sheet markers, split indices, and any given tokens."""
+    while (cleaned := _clean_once(stem, strip_tokens)) != stem:
+        stem = cleaned  # one removal can expose another: beach_1_3x
+    return stem
+
+
+def _clean_once(stem: str, strip_tokens: tuple[str, ...]) -> str:
     stem = re.sub(r"(?i)_p\d+", "", stem)  # _pNN crop suffixes (all)
     for token in strip_tokens:  # caller-supplied tokens (e.g. a nickname)
         stem = re.sub(rf"(?i)(?<![a-z0-9]){re.escape(token)}(?![a-z0-9])", "", stem)
@@ -123,38 +147,44 @@ def clean_original(stem: str, strip_tokens: tuple[str, ...] = ()) -> str:
     return stem or "photo"
 
 
-def read_dates(sources: list[Path], tags: list[str] = DATE_TAGS) -> dict[Path, str]:
-    """Return {source: 'YYYY-MM-DD'} for sources that carry a capture date."""
-    if not sources:
-        return {}
-    try:
-        result = subprocess.run(
-            [
-                "exiftool",
-                "-json",
-                "-dateFormat",
-                "%Y-%m-%d",
-                *(f"-{tag}" for tag in tags),
-                *map(str, sources),
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        records = json.loads(result.stdout or "[]")
-    except FileNotFoundError as error:
-        raise RenameError("exiftool not found on PATH") from error
-    except json.JSONDecodeError as error:
-        raise RenameError(f"exiftool's answer can't be read: {error}") from error
+def is_filename_date(text: str) -> bool:
+    """A real date in a filename form: not ``1994-13-45``."""
+    known = text.split("-X")[0]
+    return bool(FILENAME_DATE.fullmatch(text)) and (
+        "X" in known or parse_metadata_date(known) is not None
+    )
 
+
+def parse_metadata_date(value: object) -> str | None:
+    """
+    Convert a raw EXIF/XMP date to a filename date, keeping its precision.
+
+    ``1994:08:28 10:00:00`` -> ``1994-08-28``; ``1994`` -> ``1994-XX-XX``.
+    """
+    match = re.fullmatch(
+        r"(\d{4})(?:[:-](\d{2})(?:[:-](\d{2}))?)?(?:[ TZ].*)?", str(value).strip()
+    )
+    if not match:
+        return None
+    year, month, day = (int(part or 0) for part in match.groups())
+    try:
+        date(year, month or 1, day or 1)
+    except ValueError:  # e.g. 0000:00:00
+        return None
+    if not month:
+        return f"{year:04d}-XX-XX"
+    if not day:
+        return f"{year:04d}-{month:02d}-XX"
+    return f"{year:04d}-{month:02d}-{day:02d}"
+
+
+def read_dates(sources: list[Path], tags: list[str] = DATE_TAGS) -> dict[Path, str]:
+    """Return {source: filename date} for sources that carry a capture date."""
     dates: dict[Path, str] = {}
-    for record in records:
-        source = Path(record.get("SourceFile", "")).resolve()
-        for tag in tags:
-            value = record.get(tag)
-            if value and re.match(r"\d{4}-\d{2}-\d{2}", str(value)):
-                dates[source] = str(value)[:10]
-                break
+    for source, record in read_metadata(sources, *(f"-{tag}" for tag in tags)).items():
+        found = (parse_metadata_date(record.get(tag)) for tag in tags)
+        if first := next(filter(None, found), None):
+            dates[source] = first
     return dates
 
 
@@ -166,10 +196,8 @@ def main() -> int:
     if not folder.is_dir():
         logging.error("Not a directory: %s", folder)
         return 2
-    if args.fallback_date and not re.fullmatch(
-        r"\d{4}-\d{2}-\d{2}", args.fallback_date
-    ):
-        logging.error("--fallback-date must be YYYY-MM-DD")
+    if args.fallback_date and not is_filename_date(args.fallback_date):
+        logging.error("--fallback-date must be YYYY-MM-DD (X for unknown digits)")
         return 2
 
     if "/" in args.name or "\0" in args.name:
@@ -234,7 +262,7 @@ def rename(folder: Path, args: argparse.Namespace) -> int:
 
     # Recover the base name and any prior date from a prefix we applied before,
     # so re-runs stay idempotent instead of stacking prefixes.
-    applied = {image: split_applied_prefix(image.stem, args.name) for image in images}
+    applied = {image: split_applied_prefix(image.stem) for image in images}
 
     # Read the date from each image's sidecar when present, else the image.
     sources = {
@@ -252,37 +280,39 @@ def rename(folder: Path, args: argparse.Namespace) -> int:
         silent = [
             image
             for image, source in sources.items()
-            if source != image and source.resolve() not in dates_by_source
+            if source != image and source not in dates_by_source
         ]
         originals = read_dates(silent, DATE_TAGS[:1])
-    except RenameError as error:
+    except ExiftoolError as error:
         logging.error("%s", error)
         return 2
 
     fallback = args.fallback_date or PLACEHOLDER_DATE
 
-    def resolve_date(image: Path) -> str:
-        # Metadata wins; then a date this script wrote before; then the fallback.
-        return (
-            dates_by_source.get(sources[image].resolve())
-            or originals.get(image)
-            or applied[image][0]
-            or fallback
-        )
-
-    date_of = {image: resolve_date(image) for image in images}
-    undated = sum(1 for image in images if date_of[image] == fallback)
+    # Metadata wins; then a date this script wrote before; then the fallback.
+    date_of: dict[Path, str] = {}
+    undated = 0
+    from_name = 0
+    for image in images:
+        metadata_date = dates_by_source.get(sources[image]) or originals.get(image)
+        name_date = applied[image][0]
+        if not metadata_date:
+            if name_date:
+                from_name += 1
+            else:
+                undated += 1
+        date_of[image] = metadata_date or name_date or fallback
 
     # Number in ascending capture-date order (then name, for stable ties).
-    ordered = sorted(images, key=lambda image: (date_of[image], image.name.casefold()))
+    ordered = sorted(images, key=lambda image: (date_of[image], tie_key(image)))
+    index_width = max(3, len(str(args.start + len(images) - 1)))
 
     groups: dict[Path, list[Move]] = {}
     for offset, image in enumerate(ordered):
         index = args.start + offset
         base = clean_original(applied[image][1], tuple(args.strip))
-        name = (
-            f"{date_of[image]}__{args.name}_p{index:03d}__{base}{image.suffix.lower()}"
-        )
+        sequence = f"p{index:0{index_width}d}"
+        name = f"{date_of[image]}__{args.name}_{sequence}__{base}{image.suffix.lower()}"
         new_image = image.with_name(name)
         groups[image] = [
             (image, new_image),
@@ -302,6 +332,14 @@ def rename(folder: Path, args: argparse.Namespace) -> int:
             undated,
             len(images),
             fallback,
+        )
+
+    if from_name:
+        logging.info(
+            "\n%d/%d image(s) had no capture date; kept the unverified date "
+            "in the filename.",
+            from_name,
+            len(images),
         )
 
     if not args.apply:
