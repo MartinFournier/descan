@@ -87,22 +87,25 @@ class Review:
     def matching(self, query: Mapping[str, str]) -> list[str]:
         group, state = query.get("group", ""), query.get("state", "open")
         camera, text = query.get("camera", ""), _folded(query.get("q", ""))
+        scan = query.get("scan", "")
         found = [
             photo_id
             for photo_id, photo in self.photos.items()
             if (not group or self.assessments[photo_id].group == group)
             and (state == "all" or self._state(photo_id) == state)
             and (not camera or photo.camera == camera)
+            and (not scan or str(photo.scan) == scan)
             and (not text or text in _folded(self.names[photo_id]))
         ]
         return sorted(found, key=self._order)
 
-    def _order(self, photo_id: str) -> tuple[str, str]:
-        """By decided date, else the suggested one, so neighbours are comparable."""
+    def _order(self, photo_id: str) -> tuple[str, str, str]:
+        """By decided or suggested date, then keeping each scan's crops together."""
         decision = self.decisions.get(photo_id, Decision())
         suggested = self.assessments[photo_id].suggested
         shown = decision.date if decision.status in ("dated", "unknown") else suggested
-        return shown or "", self.names[photo_id]
+        scan = self.photos[photo_id].scan
+        return shown or "", str(scan or ""), self.names[photo_id]
 
     def _describe(self, photo_id: str) -> dict:
         photo, result = self.photos[photo_id], self.assessments[photo_id]
@@ -112,6 +115,8 @@ class Review:
             "name": self.names[photo_id],
             "copies": len(photo.paths),
             "camera": photo.camera,
+            "scan": str(photo.scan) if photo.scan else None,
+            "scanName": photo.scan.name if photo.scan else None,
             "suggested": result.suggested,
             "reasons": result.reasons,
             "status": decision.status,

@@ -29,7 +29,10 @@ def read_image(path: Path) -> np.ndarray:
     platforms where cv2.imread may have trouble with them.
     """
     data = np.fromfile(path, dtype=np.uint8)
-    image = cv2.imdecode(data, cv2.IMREAD_UNCHANGED)
+    try:
+        image = cv2.imdecode(data, cv2.IMREAD_UNCHANGED)
+    except cv2.error as error:  # an empty file, or a size OpenCV refuses
+        raise ValueError("OpenCV could not decode the file") from error
 
     if image is None:
         raise ValueError("OpenCV could not decode the file")

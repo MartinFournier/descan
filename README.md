@@ -104,6 +104,7 @@ time (not checked on Windows).
 
 ```bash
 descan-timeline scan ~/Photos        # index dates and thumbnails; re-run to update
+descan-timeline link ~/Photos ~/Scans    # optional: find each crop's scan
 descan-timeline report ~/Photos --open   # contact sheets
 descan-timeline review ~/Photos          # decide dates in a browser
 descan-timeline export ~/Photos          # save decisions as plan.json
@@ -118,6 +119,10 @@ once with `--moved-from OLD` to keep its index and decisions.
 
 The report sorts photos into camera dates, dates found only in a sidecar, dates to
 check (conflicts, scanner dates, reset clocks), and undated.
+
+`link` finds crops in the original scans by exact pixels, even if renamed, trimmed
+or rotated (not if edited or saved as JPEG). Review can then show one scan at a
+time, and dates copied from the scan file are flagged.
 
 In review, select photos (Shift for a run) and set a date or range (`1994`,
 `1994-08`, `1993/1996`), use the suggested date, mark it unknown, or place them
