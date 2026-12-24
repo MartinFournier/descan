@@ -10,6 +10,8 @@ project follows [Semantic Versioning](https://semver.org/).
 - `descan-rename`: HEIC/HEIF support.
 - `descan-timeline scan`: read-only, resumable index of date evidence and
   thumbnails. Adds the `pillow-heif` dependency.
+- `descan-timeline report`: HTML contact sheets grouped by how far each date can
+  be trusted.
 
 ### Changed
 
