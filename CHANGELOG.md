@@ -8,6 +8,8 @@ project follows [Semantic Versioning](https://semver.org/).
 ### Added
 
 - `descan-rename`: HEIC/HEIF support.
+- `descan-timeline scan`: read-only, resumable index of date evidence and
+  thumbnails. Adds the `pillow-heif` dependency.
 
 ### Changed
 
