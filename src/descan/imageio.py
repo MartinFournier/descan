@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from pathlib import Path
 
 import cv2
@@ -16,6 +17,8 @@ SUPPORTED_EXTENSIONS = {
     ".bmp",
     ".webp",
 }
+# Not decodable by OpenCV; only for commands that don't need pixels.
+HEIF_EXTENSIONS = {".heic", ".heif"}
 
 
 def read_image(path: Path) -> np.ndarray:
@@ -105,14 +108,18 @@ def output_path_for(
     return output_directory / f"{input_path.stem}_p{index:02d}.png"
 
 
-def find_input_files(directory: Path, recursive: bool) -> list[Path]:
+def find_input_files(
+    directory: Path,
+    recursive: bool,
+    extensions: Collection[str] = SUPPORTED_EXTENSIONS,
+) -> list[Path]:
     iterator = directory.rglob("*") if recursive else directory.iterdir()
 
     return sorted(
         (
             path
             for path in iterator
-            if path.is_file() and path.suffix.lower() in SUPPORTED_EXTENSIONS
+            if path.is_file() and path.suffix.lower() in extensions
         ),
         key=lambda path: str(path).casefold(),
     )

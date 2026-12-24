@@ -40,7 +40,7 @@ from pathlib import Path
 
 from descan.cliargs import add_recursive
 from descan.exiftool import ExiftoolError, read_metadata
-from descan.imageio import find_input_files
+from descan.imageio import HEIF_EXTENSIONS, SUPPORTED_EXTENSIONS, find_input_files
 from descan.safe_rename import (
     JOURNAL,
     Move,
@@ -237,7 +237,8 @@ def rename(folder: Path, args: argparse.Namespace) -> int:
         return 2
 
     images = []
-    for image in find_input_files(folder, args.recursive):
+    extensions = SUPPORTED_EXTENSIONS | HEIF_EXTENSIONS
+    for image in find_input_files(folder, args.recursive, extensions):
         if image.is_symlink():
             logging.warning("skip %s (a link)", image.name)
         else:

@@ -91,7 +91,8 @@ suffixes (`_pNN`), sheet markers (`2x/3x`), and trailing `_1` are stripped, so
 `1994-XX-XX`) and sort after exact dates. Undated files use `--fallback-date`
 (or `XXXX-XX-XX`) and are reported. Re-running is idempotent and re-sequences
 after adds or deletes; a date found only in the filename is kept but reported as
-unverified. `seqNNN` widens past 999 photos; older `_pNNN__` prefixes are converted.
+unverified. HEIC/HEIF files are renamed too (the other commands skip them).
+`seqNNN` widens past 999 photos; older `_pNNN__` prefixes are converted.
 
 No file is ever overwritten. If a rename is interrupted, `descan-rename ~/Out
 --recover` puts every file back under its old name. A photo that shares a sidecar
