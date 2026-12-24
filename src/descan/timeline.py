@@ -3,6 +3,7 @@
 Work out when each photo in a collection was taken.
 
     descan-timeline scan ~/Photos      # index dates and thumbnails
+    descan-timeline link ~/Photos ~/Scans  # find each crop's scan (optional)
     descan-timeline report ~/Photos    # contact sheets of what was found
 
 Then ``review`` to decide dates in a browser and ``export`` to save them as a plan.
@@ -61,6 +62,13 @@ def parse_arguments() -> argparse.Namespace:
         metavar="OLD",
         help="The photo folder used to be here: keep its index and decisions.",
     )
+    link = commands.add_parser(
+        "link",
+        parents=[common],
+        help="Find which scan each crop was cut from.",
+    )
+    link.add_argument("scans", type=Path, help="Folder of original scans (recursive).")
+
     report = commands.add_parser(
         "report",
         parents=[common],
@@ -129,6 +137,28 @@ def run_scan(photos: Path, directory: Path, moved_from: Path | None) -> int:
         counts,
     )
     logging.info("Index: %s", directory)
+    return 0
+
+
+def run_link(directory: Path, scans: Path) -> int:
+    from descan.timeline_link import link
+
+    if not scans.is_dir():
+        logging.error("Not a directory: %s", scans)
+        return 2
+    db = open_index(directory)
+    try:
+        counts = link(db, scans)
+    except KeyboardInterrupt:
+        logging.warning("Interrupted; links found so far are kept.")
+        return 130
+    finally:
+        db.close()
+    logging.info(
+        "%(linked)d crop(s) newly linked across %(scans)d scan(s), %(total)d in all; "
+        "%(missing)d photo(s) without camera settings not found in any scan",
+        counts,
+    )
     return 0
 
 
@@ -203,6 +233,8 @@ def main() -> int:
         return 2
     directory = (args.index or default_index_directory(photos)).expanduser().resolve()
     try:
+        if args.command == "link":
+            return run_link(directory, args.scans.expanduser().resolve())
         if args.command == "report":
             return run_report(directory, args.open)
         if args.command == "review":

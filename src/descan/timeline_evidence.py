@@ -39,6 +39,8 @@ class Photo:
     software: str | None = None
     has_exposure: bool = False
     evidence: list[Evidence] = field(default_factory=list)
+    scan: Path | None = None  # the scan it was cut from
+    scan_date: str | None = None
 
 
 @dataclass
@@ -64,6 +66,10 @@ def load_photos(db: sqlite3.Connection) -> list[Photo]:
         # A copy repeating the same value is the same claim, not a second vote.
         if item not in owner[row["path"]].evidence:
             owner[row["path"]].evidence.append(item)
+    for row in db.execute("SELECT photo_id, scan, scan_date FROM link"):
+        if row["photo_id"] in photos:
+            photos[row["photo_id"]].scan = Path(row["scan"])
+            photos[row["photo_id"]].scan_date = row["scan_date"]
     return list(photos.values())
 
 
@@ -111,6 +117,8 @@ def assess(photo: Photo, today: date) -> Assessment:
     scanner = SCANNER.search(f"{photo.camera or ''} {photo.software or ''}")
     if scanner:
         reasons.append("Written by a scanner: probably the scan date")
+    elif photo.scan_date and photo.scan_date == best.date:
+        reasons.append("Same date as the scan file: probably the scan date")
 
     if not reasons and not photo.has_exposure:
         if all(e.source == "sidecar" for e in claims):

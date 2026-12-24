@@ -41,7 +41,7 @@ Core split into small modules (the split pipeline is `imageio` -> `detect` ->
 - `descan-timeline` = `timeline.py` — date a collection. `dates.py` (partial
   dates), `identity.py` (photo ids), `timeline_index.py` (SQLite schema),
   `timeline_scan.py` (evidence), `timeline_evidence.py` (trust rules),
-  `timeline_report.py` (HTML),
+  `timeline_link.py` (crop to scan, by exact pixels), `timeline_report.py` (HTML),
   `timeline_plan.py` (decisions, plan file), `timeline_review.py` (local server).
   Must never write to photos or sidecars.
 - `exiftool.py` — the only way to call exiftool: file names can't become options.
