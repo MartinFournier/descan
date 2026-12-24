@@ -70,6 +70,7 @@ dialog img { display: block; max-width: 100%; max-height: 74vh; margin: 10px aut
     </select></label>
     <label>Camera <select id="camera"><option value="">Any</option></select></label>
     <label>Name <input id="q" type="search"></label>
+    <button id="scan" hidden></button>
   </div>
 </header>
 <main>
@@ -111,7 +112,7 @@ dialog img { display: block; max-width: 100%; max-height: 74vh; margin: 10px aut
 </dialog>
 <script nonce="__NONCE__">
 const $ = id => document.getElementById(id);
-const query = { group: "", state: "open", camera: "", q: "", page: 1 };
+const query = { group: "", state: "open", camera: "", scan: "", q: "", page: 1 };
 const selected = new Set();
 let data = null, everything = false, placing = null, last = null, latest = 0, busy = 0;
 
@@ -221,8 +222,18 @@ function card(photo, index) {
   if (photo.after) node.append(element("div", "decided", "After " + photo.after));
   if (photo.status === "deferred") node.append(element("div", "muted", "Decide later"));
   if (photo.camera) node.append(element("div", "muted", photo.camera));
+  if (photo.scan) {
+    const scan = element("button", "view", "From " + photo.scanName);
+    scan.title = "Show only photos from this scan";
+    scan.addEventListener("click", () => {
+      $("scan").textContent = `Only ${photo.scanName} ✕`;
+      filter({ scan: photo.scan });
+    });
+    node.append(scan);
+  }
   if (photo.copies > 1) node.append(element("div", "muted", photo.copies + " exact copies"));
   for (const reason of photo.reasons) node.append(element("div", "reason", reason));
+  node.append(element("div"));
   const view = element("button", "view", "View");
   view.setAttribute("aria-label", "View " + photo.name);
   view.addEventListener("click", () => show(photo));
@@ -241,6 +252,7 @@ function render() {
     }));
   if ($("camera").options.length === 1)
     $("camera").append(...data.cameras.map(name => new Option(name, name)));
+  $("scan").hidden = !query.scan;
   $("grid").replaceChildren(...data.photos.map(card));
   $("empty").hidden = data.total > 0;
   $("page").textContent = `Page ${data.page} of ${data.pages}`;
@@ -332,6 +344,7 @@ $("closeViewer").addEventListener("click", () => $("viewer").close());
 $("viewer").addEventListener("close", () => $("large").removeAttribute("src"));
 $("state").addEventListener("change", event => filter({ state: event.target.value }));
 $("camera").addEventListener("change", event => filter({ camera: event.target.value }));
+$("scan").addEventListener("click", () => filter({ scan: "" }));
 let typing;
 $("q").addEventListener("input", event => {
   clearTimeout(typing);

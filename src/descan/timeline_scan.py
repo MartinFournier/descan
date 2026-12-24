@@ -254,7 +254,7 @@ def _batches[T](items: list[T]) -> Iterator[list[T]]:
         yield items[start : start + BATCH_SIZE]
 
 
-def _is_utf8(path: Path) -> bool:
+def is_utf8(path: Path) -> bool:
     try:
         str(path).encode()
         return True
@@ -282,9 +282,9 @@ def scan(db: sqlite3.Connection, photos: Path, directory: Path) -> dict[str, int
     problems = [
         Problem(image, "its name isn't valid UTF-8, so give it another name")
         for image in images
-        if not _is_utf8(image)
+        if not is_utf8(image)
     ]
-    images = [image for image in images if _is_utf8(image)]
+    images = [image for image in images if is_utf8(image)]
     closed = unreadable_folders(photos)
     problems += [Problem(folder, "this folder can't be opened") for folder in closed]
     known = dict(db.execute("SELECT path, stamp FROM file"))

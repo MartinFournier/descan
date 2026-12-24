@@ -67,6 +67,8 @@ def card(photo: Photo, assessment: Assessment, directory: Path, output: Path) ->
         parts.append(f'<div class="muted">{len(photo.paths)} exact copies</div>')
     if photo.camera:
         parts.append(f'<div class="muted">{escape(photo.camera)}</div>')
+    if photo.scan:
+        parts.append(f'<div class="muted">From {escape(photo.scan.name)}</div>')
     parts += [
         f'<div class="reason">{escape(text)}</div>' for text in assessment.reasons
     ]

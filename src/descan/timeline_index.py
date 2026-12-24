@@ -11,7 +11,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 INDEX_NAME = "index.sqlite"
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 # Photos are keyed by a hash of their pixels' encoded data, so renames and
 # metadata edits keep their identity. Observations are what files say and are
@@ -52,6 +52,21 @@ CREATE TABLE decision (
     CHECK ((status IS 'dated') = (date IS NOT NULL))
 );
 """
+
+# Where in which scan a crop was cut, and the scan file's own date.
+LINKS = """
+CREATE TABLE link (
+    photo_id TEXT PRIMARY KEY,
+    scan TEXT NOT NULL,
+    scan_date TEXT,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    width INTEGER NOT NULL,
+    height INTEGER NOT NULL,
+    turns INTEGER NOT NULL
+);
+"""
+UPGRADES = {0: SCHEMA, 1: DECISIONS, 2: LINKS}  # from version N to N + 1
 
 
 def data_directory() -> Path:
@@ -147,14 +162,11 @@ def open_index(
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys = ON")
     version = db.execute("PRAGMA user_version").fetchone()[0]
-    if version == 0 and create:
-        db.executescript(
-            f"BEGIN; {SCHEMA} {DECISIONS} "
-            f"PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
-        )
-    elif version == 1:
-        db.executescript(f"BEGIN; {DECISIONS} PRAGMA user_version = 2; COMMIT;")
-    elif version != SCHEMA_VERSION:
+    if version > SCHEMA_VERSION or (version == 0 and not create):
         db.close()
         raise ValueError(f"Unsupported timeline index version {version} at {path}")
+    for step in range(version, SCHEMA_VERSION):
+        db.executescript(
+            f"BEGIN; {UPGRADES[step]} PRAGMA user_version = {step + 1}; COMMIT;"
+        )
     return db
