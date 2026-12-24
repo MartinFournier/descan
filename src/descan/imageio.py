@@ -46,9 +46,9 @@ def read_image(path: Path) -> np.ndarray:
     if image.dtype == np.uint16:
         image = (image / 257).round().astype(np.uint8)
     elif image.dtype != np.uint8:
-        image = cv2.normalize(  # type: ignore[call-overload]
+        image = cv2.normalize(
             image,
-            None,
+            np.empty_like(image),
             alpha=0,
             beta=255,
             norm_type=cv2.NORM_MINMAX,
