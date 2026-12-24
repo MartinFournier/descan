@@ -9,7 +9,9 @@ project follows [Semantic Versioning](https://semver.org/).
 
 - `descan-rename`: undated files get `XXXX-XX-XX` (sorts last) instead of
   `0000-00-00`; existing `0000-00-00` prefixes migrate on the next `--apply`.
-- `descan-rename`: `pNNN` widens past 999 photos so names sort in order.
+- `descan-rename`: numbers are written `seqNNN`, not `pNNN` (which `descan-split`
+  uses for crops); older prefixes convert on the next `--apply`.
+- `descan-rename`: `seqNNN` widens past 999 photos so names sort in order.
 - `descan-rename`: `--fallback-date` accepts partial dates (`1994-XX-XX`).
 
 ### Fixed
