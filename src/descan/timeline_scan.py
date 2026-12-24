@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import os
 import re
@@ -19,11 +18,11 @@ from tqdm import tqdm
 
 from descan.dates import FILENAME_DATE, parse_metadata_date
 from descan.exiftool import read_metadata, require_image_hash
+from descan.identity import BATCH_SIZE, photo_id
 from descan.imageio import HEIF_EXTENSIONS, SUPPORTED_EXTENSIONS, find_input_files
 from descan.safe_rename import main_sidecars
 from descan.timeline_index import thumbnail_path
 
-BATCH_SIZE = 64
 THUMBNAIL_SIZE = 480
 
 CAPTURE_TAGS = {"DateTimeOriginal", "DateCreated", "GPSDateTime"}
@@ -183,13 +182,8 @@ def read_batch(
     results: list[PhotoFile | Problem] = []
     for image, sidecar, stamp in batch:
         record = records.get(image, {})
-        data_hash = record.get("File:ImageDataHash")
         try:
-            photo_id = (
-                f"data:{data_hash}"
-                if data_hash
-                else f"file:{hashlib.sha256(image.read_bytes()).hexdigest()}"
-            )
+            identity = photo_id(image, record.get("File:ImageDataHash"))
         except OSError as error:
             results.append(Problem(image, error.strerror or str(error)))
             continue
@@ -199,7 +193,7 @@ def read_batch(
         photo = PhotoFile(
             path=image,
             stamp=stamp,
-            photo_id=photo_id,
+            photo_id=identity,
             camera=model or make,
             software=first_value(record, "Software"),
             has_exposure=first_value(record, "ExposureTime", "FNumber") is not None,
@@ -215,7 +209,7 @@ def read_batch(
         if name:
             photo.observations.append(name)
 
-        thumbnail = thumbnail_path(directory, photo_id)
+        thumbnail = thumbnail_path(directory, identity)
         if not thumbnail.exists():
             try:
                 data = render_thumbnail(image)

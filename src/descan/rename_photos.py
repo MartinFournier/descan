@@ -24,6 +24,9 @@ names still sort in order.
 Unknown date digits are written as ``X`` (EDTF, ISO 8601-2): ``1994-08-XX``,
 ``1994-XX-XX``, ``XXXX-XX-XX``. They sort after exact dates in the same period.
 
+With ``--timeline PLAN`` (from ``descan-timeline export``), approved dates and
+placements win over metadata. Pass it on every run, or metadata wins again.
+
 Dry-run by default; pass --apply to actually rename. Nothing is ever overwritten,
 and ``--recover`` puts every file back if a run was cut short.
 """
@@ -35,6 +38,7 @@ import logging
 import os
 import re
 import sys
+from datetime import date
 from pathlib import Path
 
 from descan.cliargs import add_recursive
@@ -42,10 +46,12 @@ from descan.dates import (
     FILENAME_DATE,
     LEGACY_PLACEHOLDER_DATE,
     PLACEHOLDER_DATE,
+    filename_date,
     parse_date,
     parse_metadata_date,
 )
-from descan.exiftool import ExiftoolError, read_metadata
+from descan.exiftool import ExiftoolError, read_metadata, require_image_hash
+from descan.identity import read_photo_ids
 from descan.imageio import HEIF_EXTENSIONS, SUPPORTED_EXTENSIONS, find_input_files
 from descan.safe_rename import (
     JOURNAL,
@@ -60,6 +66,9 @@ from descan.safe_rename import (
     target_sidecar,
     unfinished,
 )
+from descan.timeline_plan import Decision, place, read_plan
+
+LISTED = 20  # photos of a plan that aren't in the folder
 
 # EXIF/XMP tags tried in order for a capture date.
 DATE_TAGS = ["DateTimeOriginal", "CreateDate", "DateCreated", "MediaCreateDate"]
@@ -87,6 +96,14 @@ def parse_arguments() -> argparse.Namespace:
         help="Date for files with no capture date; X marks unknown digits "
         "(e.g. 1994-XX-XX). "
         f"Without it, undated files get {PLACEHOLDER_DATE} and sort last.",
+    )
+    parser.add_argument(
+        "--timeline",
+        type=Path,
+        default=None,
+        metavar="PLAN",
+        help="Use the dates and placements approved in this plan "
+        "(from descan-timeline export).",
     )
     parser.add_argument(
         "--start", type=int, default=1, help="First seqNNN index. Default: 1."
@@ -212,6 +229,15 @@ def rename(folder: Path, args: argparse.Namespace) -> int:
         logging.error("%s", problem)
         return 2
 
+    plan: dict[str, Decision] = {}
+    plan_names: dict[str, str] = {}
+    if args.timeline:
+        try:
+            plan, plan_names = read_plan(args.timeline.expanduser())
+        except (OSError, ValueError) as error:
+            logging.error("Can't use the plan: %s", error)
+            return 2
+
     images = []
     extensions = SUPPORTED_EXTENSIONS | HEIF_EXTENSIONS
     for image in find_input_files(folder, args.recursive, extensions):
@@ -271,24 +297,58 @@ def rename(folder: Path, args: argparse.Namespace) -> int:
         logging.error("%s", error)
         return 2
 
+    ids: dict[Path, str] = {}
+    if plan:
+        try:
+            require_image_hash()
+            ids = read_photo_ids(images)
+        except (OSError, ExiftoolError) as error:
+            logging.error("Can't match photos to the plan: %s", error)
+            return 2
+
     fallback = args.fallback_date or PLACEHOLDER_DATE
 
-    # Metadata wins; then a date this script wrote before; then the fallback.
+    # A reviewer's decision wins; then metadata; then a date this script wrote
+    # before; then the fallback.
     date_of: dict[Path, str] = {}
+    starts: dict[Path, date] = {}  # orders ranges that share a filename date
     undated = 0
-    from_name = 0
+    from_name: list[Path] = []
     for image in images:
+        decision = plan.get(ids.get(image, ""), Decision())
+        if decision.status == "unknown":
+            date_of[image] = PLACEHOLDER_DATE
+            continue
+        span = parse_date(decision.date) if decision.date else None
+        if span:
+            date_of[image] = filename_date(span)
+            starts[image] = span.earliest
+            continue
         metadata_date = dates_by_source.get(sources[image]) or originals.get(image)
         name_date = applied[image][0]
         if not metadata_date:
             if name_date:
-                from_name += 1
+                from_name.append(image)
             else:
                 undated += 1
         date_of[image] = metadata_date or name_date or fallback
 
     # Number in ascending capture-date order (then name, for stable ties).
-    ordered = sorted(images, key=lambda image: (date_of[image], tie_key(image)))
+    def order(image: Path) -> tuple[str, date, str]:
+        span = parse_date(date_of[image])
+        start = starts.get(image) or (span.earliest if span else date.max)
+        return date_of[image], start, tie_key(image)
+
+    ordered = sorted(images, key=order)
+    anchors = {ids[image]: image for image in ordered if image in ids}
+    ordered = place(
+        ordered,
+        {
+            image: anchors.get(plan[photo].after or "")
+            for image, photo in ids.items()
+            if photo in plan
+        },
+    )
     index_width = max(3, len(str(args.start + len(images) - 1)))
 
     groups: dict[Path, list[Move]] = {}
@@ -310,6 +370,26 @@ def rename(folder: Path, args: argparse.Namespace) -> int:
     for source, target in planned:
         logging.info("%s  ->  %s", source.name.ljust(width), target.name)
 
+    if args.timeline:
+        logging.info(
+            "\n%d of %d plan decision(s) match photos here.",
+            len(plan.keys() & set(ids.values())),
+            len(plan),
+        )
+        absent = [photo for photo in plan if photo not in anchors]
+        for photo in absent[:LISTED]:
+            logging.info("  not here: %s", plan_names.get(photo, photo))
+        if len(absent) > LISTED:
+            logging.info("  and %d more", len(absent) - LISTED)
+        for image, photo in ids.items():
+            after = plan[photo].after if photo in plan else None
+            if after and after not in anchors:
+                logging.warning(
+                    "%s can't be placed: the photo it follows isn't here (%s)",
+                    image.name,
+                    plan_names.get(after, after),
+                )
+
     if undated:
         logging.info(
             "\n%d/%d image(s) had no capture date; used %s.",
@@ -322,9 +402,12 @@ def rename(folder: Path, args: argparse.Namespace) -> int:
         logging.info(
             "\n%d/%d image(s) had no capture date; kept the unverified date "
             "in the filename.",
-            from_name,
+            len(from_name),
             len(images),
         )
+        # An approved date that was cleared later is still in the name.
+        for image in from_name if args.timeline else []:
+            logging.info("  %s", image.name)
 
     if not args.apply:
         logging.info(

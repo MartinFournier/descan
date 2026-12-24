@@ -7,12 +7,14 @@ import os
 import sqlite3
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
-from descan.dates import format_range, parse_date
+from descan.dates import format_range, is_plausible, parse_date
 
 PLAN_VERSION = 1
 STATUSES = ("dated", "unknown", "deferred")
+PLAN_KEYS = {"id", "file", "status", "date", "after"}
 
 
 @dataclass(frozen=True)
@@ -66,11 +68,11 @@ def find_cycle(after: Mapping[str, str | None]) -> str | None:
     return None
 
 
-def place(ordered: Iterable[str], after: Mapping[str, str | None]) -> list[str]:
-    """Move placed ids right after their anchor, otherwise keeping the order."""
+def place[T](ordered: Iterable[T], after: Mapping[T, T | None]) -> list[T]:
+    """Move placed items right after their anchor, otherwise keeping the order."""
     ordered = list(ordered)
     present = set(ordered)
-    followers: dict[str, list[str]] = {}
+    followers: dict[T, list[T]] = {}
     roots = []
     for item in ordered:
         anchor = after.get(item)
@@ -126,30 +128,65 @@ def looks_like_plan(path: Path) -> bool:
     return isinstance(data, dict) and {"version", "photos"} <= data.keys()
 
 
-def read_plan(path: Path) -> dict[str, Decision]:
-    """Load and validate a plan; raises ValueError when it can't be trusted."""
+def _without_repeats(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    found = dict(pairs)
+    if len(found) < len(pairs):
+        raise ValueError(f"a key is repeated in {pairs}")
+    return found
+
+
+def read_plan(path: Path) -> tuple[dict[str, Decision], dict[str, str]]:
+    """
+    Load and validate a plan: its decisions, and the file names it has for people.
+
+    Raises ValueError when it can't be trusted.
+    """
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        content = path.read_text(encoding="utf-8")
+        data = json.loads(content, object_pairs_hook=_without_repeats)
         version, entries = data["version"], data["photos"]
         if version != PLAN_VERSION:
             raise ValueError(f"unsupported plan version {version}")
+        if not isinstance(entries, list) or len(data) > 2:
+            raise ValueError("it must have a version and a list of photos, only")
+        names: dict[str, str] = {}
         plan: dict[str, Decision] = {}
         for entry in entries:
+            # People edit plans: a slip must not quietly drop a decision.
+            wrong = {
+                key
+                for key, value in entry.items()
+                if key not in PLAN_KEYS or not isinstance(value, str) or not value
+            }
+            if wrong:
+                raise ValueError(f"{entry} has a wrong {', '.join(sorted(wrong))}")
             photo_id, status = entry["id"], entry.get("status")
             text = entry.get("date")
+            if status is None and "after" not in entry:
+                raise ValueError(f"{photo_id} has neither a status nor an after")
             if photo_id in plan:
                 raise ValueError(f"{photo_id} is listed twice")
             if status not in (None, "dated", "unknown"):
                 raise ValueError(f"{photo_id} has unknown status {status!r}")
             span = parse_date(text) if text else None
-            if (status == "dated") != (span is not None):
+            if (status == "dated") != (span is not None) or (
+                span and not is_plausible(span, date.today())
+            ):
                 raise ValueError(f"{photo_id} has an invalid date {text!r}")
+            if "file" in entry:
+                names[photo_id] = entry["file"]
             plan[photo_id] = Decision(
                 status, format_range(span) if span else None, entry.get("after")
             )
-    except (KeyError, TypeError, AttributeError, json.JSONDecodeError) as error:
+    except (
+        KeyError,
+        TypeError,
+        AttributeError,
+        RecursionError,
+        json.JSONDecodeError,
+    ) as error:
         raise ValueError(f"{path} is not a timeline plan ({error!r})") from error
     loop = find_cycle({key: decision.after for key, decision in plan.items()})
     if loop:
         raise ValueError(f"{loop} is placed after itself")
-    return plan
+    return plan, names

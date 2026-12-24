@@ -7,7 +7,9 @@ import numpy as np
 import pytest
 
 from descan import rename_photos as R
+from descan.identity import read_photo_ids
 from descan.imageio import find_input_files
+from descan.timeline_plan import Decision, write_plan
 
 needs_exiftool = pytest.mark.skipif(
     shutil.which("exiftool") is None, reason="needs exiftool"
@@ -155,3 +157,65 @@ def test_rename_includes_heic(tmp_path, monkeypatch):
     assert run_rename(monkeypatch, tmp_path) == [
         "XXXX-XX-XX__Person_seq001__IMG_0001.heic"
     ]
+
+
+@needs_exiftool
+def test_timeline_plan_dates_order_and_reruns(tmp_path, monkeypatch, caplog):
+    caplog.set_level("INFO")
+    photos = tmp_path / "photos"
+    photos.mkdir()
+    paths = {}
+    for shade, name in enumerate(["cam", "early", "late", "placed", "wrong"]):
+        paths[name] = photos / f"{name}.png"
+        image = np.full((16, 16, 3), shade * 40, np.uint8)
+        paths[name].write_bytes(cv2.imencode(".png", image)[1].tobytes())
+    for name in ("cam", "wrong"):
+        subprocess.run(
+            ["exiftool", "-q", "-overwrite_original"]
+            + ["-DateTimeOriginal=2009:05:01 10:00:00", str(paths[name])],
+            check=True,
+        )
+    found = read_photo_ids(list(paths.values()))
+    ids = {name: found[path] for name, path in paths.items()}
+    plan = tmp_path / "plan.json"
+    write_plan(
+        plan,
+        {
+            ids["late"]: Decision("dated", "1997/1998"),
+            ids["early"]: Decision("dated", "1993/1996"),
+            ids["placed"]: Decision(after=ids["early"]),
+            ids["wrong"]: Decision("unknown"),
+            ids["cam"]: Decision(after="data:elsewhere"),
+            "data:elsewhere": Decision("unknown"),
+        },
+        {"data:elsewhere": "old/gone.png"},
+    )
+    expected = [
+        "199X-XX-XX__Person_seq001__early.png",
+        "199X-XX-XX__Person_seq003__late.png",
+        "2009-05-01__Person_seq004__cam.png",
+        "XXXX-XX-XX__Person_seq002__placed.png",
+        "XXXX-XX-XX__Person_seq005__wrong.png",
+    ]
+    assert run_rename(monkeypatch, photos, "--timeline", str(plan)) == expected
+    assert run_rename(monkeypatch, photos, "--timeline", str(plan)) == expected
+    assert "5 of 6 plan decision(s) match" in caplog.text
+    assert "not here: old/gone.png" in caplog.text
+    assert "cam.png can't be placed" in caplog.text
+
+    # A decision that is dropped later leaves its date in the name: say so.
+    write_plan(plan, {ids["wrong"]: Decision("unknown")}, {})
+    caplog.clear()
+    run_rename(monkeypatch, photos, "--timeline", str(plan))
+    assert "  199X-XX-XX__Person_seq001__early.png" in caplog.messages
+
+
+def test_unusable_plan_renames_nothing(tmp_path, monkeypatch):
+    make_photo(tmp_path / "a.jpg")
+    plan = tmp_path / "plan.json"
+    plan.write_text("{}")
+    monkeypatch.setattr(
+        sys, "argv", ["x", str(tmp_path), "--apply", "--timeline", str(plan)]
+    )
+    assert R.main() == 2
+    assert (tmp_path / "a.jpg").exists()

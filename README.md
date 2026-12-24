@@ -79,7 +79,8 @@ means skip.
 ```bash
 descan-rename ~/Out                                   # dry run
 descan-rename ~/Out --apply --name Grandma            # do it
-descan-rename ~/Out --apply --fallback-date 1994-01-01
+descan-rename ~/Out --apply --fallback-date 1994-XX-XX
+descan-rename ~/Out --timeline plan.json              # approved dates
 ```
 
 Renames to `YYYY-MM-DD__<Name>_seqNNN__<clean>.ext`, numbered `seqNNN` in ascending
@@ -126,6 +127,13 @@ only one review of a folder can be open.
 
 "Select all" with "Use suggested date" approves only consistent dates: photos already
 decided and dates to check are left alone. Go through those page by page.
+
+Then `descan-rename ~/Photos --recursive --timeline <plan.json>` applies the plan
+to filenames (dry run first). Approved dates win over metadata, `seqNNN` follows
+the placements, and ranges widen to what a name can hold (`1993/1996` becomes
+`199X-XX-XX`). Pass the plan on every run: it changes names, not metadata. Clearing
+a decision doesn't take its date out of a name; the run lists dates that have only
+the name behind them.
 
 ## Development
 

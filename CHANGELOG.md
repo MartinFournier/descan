@@ -14,6 +14,7 @@ project follows [Semantic Versioning](https://semver.org/).
   be trusted.
 - `descan-timeline review` and `export`: decide dates, ranges and placements in a
   local browser page and save them as a plan file.
+- `descan-rename --timeline PLAN`: use the plan's dates and placements.
 
 ### Changed
 
