@@ -89,6 +89,8 @@ dialog img { display: block; max-width: 100%; max-height: 74vh; margin: 10px aut
     <label id="lifeFilter" hidden>Life event <select id="life" autocomplete="off"></select></label>
     <label>Name <input id="q" type="search" autocomplete="off"></label>
     <button id="scan" hidden></button>
+    <button id="event" hidden></button>
+    <button id="folder" hidden></button>
     <button id="like" hidden></button>
   </div>
 </header>
@@ -163,9 +165,15 @@ dialog img { display: block; max-width: 100%; max-height: 74vh; margin: 10px aut
 </dialog>
 <script nonce="__NONCE__">
 const $ = id => document.getElementById(id);
-const query = { group: "", state: "open", sort: "", camera: "", scan: "", like: "",
+const query = { group: "", state: "open", sort: "", camera: "", scan: "", like: "", event: "", folder: "",
   person: "", life: "", q: "", page: 1 };
 const selected = new Set();
+const excluded = new Map();  // from "Select all": whether each is decided
+const likes = new Map();  // names of the photos "Similar" was pressed on
+const base = path => path.split("/").pop();
+// Filters set from a card, and how each is shown.
+const only = { folder: value => "In " + base(value), scan: value => "From " + base(value),
+  event: value => "Event " + value.slice(0, 4) };
 let data = null, everything = false, placing = null, last = null, latest = 0, busy = 0;
 
 function element(tag, className, text) {
@@ -214,15 +222,19 @@ async function whileBusy(work) {
     }
   }
 }
-const load = () => whileBusy(fetchList);
-async function fetchList() {
+const load = keep => whileBusy(() => fetchList(keep));
+async function fetchList(keep = false) {
   const request = ++latest;
   const { page, ...filters } = query;
   try {
     const result = await call("api/photos?" + new URLSearchParams(query));
     if (request !== latest) return;
+    if (keep && result.revision !== data.revision) {
+      keep = false;
+      say("The photos had changed elsewhere, so the selection was cleared.", true);
+    }
     data = Object.assign(result, { filters });
-    reset();
+    if (!keep) reset();
     query.page = data.page;
     render();
     return true;
@@ -299,19 +311,20 @@ function card(photo, index) {
   if (photo.after) node.append(element("div", "decided", "After " + photo.after));
   if (photo.status === "deferred") node.append(element("div", "muted", "Decide later"));
   if (photo.camera) node.append(element("div", "muted", photo.camera));
-  if (photo.scan) {
-    const scan = element("button", "view", "From " + photo.scanName);
-    scan.title = "Show only photos from this scan";
-    scan.addEventListener("click", () => {
-      $("scan").textContent = `Only ${photo.scanName} ✕`;
-      filter({ scan: photo.scan, like: "" });
+  for (const name in only) {
+    const value = photo[name];
+    if (!value) continue;
+    const button = element("button", "view", only[name](value));
+    button.title = `Show only this ${name}`;
+    button.addEventListener("click", () => {
+      filter({ [name]: value, like: "" });
+      scrollTo(0, 0);
     });
-    node.append(scan);
+    node.append(button, " ");
   }
   if (photo.copies > 1) node.append(element("div", "muted", photo.copies + " exact copies"));
   for (const reason of photo.reasons) node.append(element("div", "reason", reason));
   if (confirmed) node.append(element("div", "decided", "Shows the person"));
-  if (photo.event) node.append(element("div", "decided", "Event " + photo.event.slice(0, 4)));
   for (const name of photo.life) node.append(element("div", "decided", name));
   for (const offer of photo.offers) {
     const button = element("button", "view", `Add to ${offer.name}?`);
@@ -325,7 +338,7 @@ function card(photo, index) {
     const like = element("button", "view", photo.scene ? `Similar (${photo.scene})` : "Similar");
     like.setAttribute("aria-label", "Show photos similar to " + photo.name);
     like.addEventListener("click", () => {
-      $("like").textContent = `Similar to ${photo.name} ✕`;
+      likes.set(photo.id, photo.name);
       filter({ like: photo.id });
       scrollTo(0, 0);
     });
@@ -349,7 +362,11 @@ function render() {
     }));
   if ($("camera").options.length === 1)
     $("camera").append(...data.cameras.map(name => new Option(name, name)));
-  $("scan").hidden = !query.scan;
+  // The buttons say what the list shows, not what was pressed last.
+  for (const name in only) {
+    $(name).hidden = !query[name];
+    $(name).textContent = `Only: ${only[name](query[name])} ✕`;
+  }
   $("personFilter").hidden = !data.faces;
   $("person").value = query.person;
   $("state").value = query.state;
@@ -363,7 +380,8 @@ function render() {
   $("life").replaceChildren(new Option("Any", ""), ...lives.map(life => new Option(...life)));
   $("life").value = query.life;
   $("like").hidden = !query.like;
-  document.querySelectorAll("#groups button, #state, #sort, #camera, #person, #life, #q, #scan").forEach(
+  $("like").textContent = `Similar to ${likes.get(query.like)} ✕`;
+  document.querySelectorAll("#groups button, #state, #sort, #camera, #person, #life, #q, #scan, #event, #folder").forEach(
     control => { control.disabled = !!query.like; });
   if (query.person === "maybe") $("sort").disabled = true;  // the likeliest come first
   $("grid").replaceChildren(...data.photos.map(card));
@@ -376,11 +394,11 @@ function render() {
 }
 function mark() {
   for (const node of $("grid").children) {
-    const on = everything || selected.has(node.dataset.id);
+    const id = node.dataset.id, on = everything ? !excluded.has(id) : selected.has(id);
     node.classList.toggle("selected", on);
     node.firstChild.setAttribute("aria-pressed", on);
   }
-  const count = everything ? data.total : selected.size;
+  const count = chosen();
   $("count").textContent = `${count} selected`;
   $("selectAll").textContent = `Select all ${data.total}`;
   $("selectAll").disabled = $("selectPage").disabled = !data.total;
@@ -392,7 +410,8 @@ function mark() {
   if (placing) $("placingText").textContent =
     `Click the photo that comes just before ${placing.length === 1 ? "this one" : `these ${placing.length}`}. You can change filters first.`;
 }
-function reset() { selected.clear(); everything = false; }
+const chosen = () => everything ? data.total - excluded.size : selected.size;
+function reset() { selected.clear(); excluded.clear(); everything = false; }
 function filter(change) {
   Object.assign(query, { page: 1 }, change);
   reset();
@@ -401,15 +420,14 @@ function filter(change) {
 function choose(index, range) {
   const id = data.photos[index].id;
   if (placing) { decide({ action: "place", ids: placing, after: id }); return; }
-  if (everything) {
-    reset();
-    data.photos.forEach(photo => selected.add(photo.id));
-    if (data.pages > 1) say("Only this page is selected now.");
-  }
+  // After "Select all", clicks make exceptions instead.
+  const pick = everything
+    ? photo => excluded.set(photo.id, ["dated", "unknown"].includes(photo.status))
+    : photo => selected.add(photo.id);
   if (range && last !== null) {
     for (let i = Math.min(last, index); i <= Math.max(last, index); i++)
-      selected.add(data.photos[i].id);
-  } else if (!selected.delete(id)) selected.add(id);
+      pick(data.photos[i]);
+  } else if (!(everything ? excluded : selected).delete(id)) pick(data.photos[index]);
   last = index;
   mark();
 }
@@ -430,15 +448,19 @@ const questions = {
     replaced(),
 };
 const pickedLife = () => $("lifePick").selectedOptions[0].text;
-const replaced = () => data.dated ? ` ${data.dated} already decided will be replaced.` : "";
+function replaced() {
+  const count = data.dated - [...excluded.values()].filter(Boolean).length;
+  return count > 0 ? ` ${count} already decided will be replaced.` : "";
+}
 const decide = change => whileBusy(() => submit(change));
 async function submit(change) {
   const body = { ...change, revision: data.revision };
   if (["attach", "detach"].includes(body.action)) body.life ??= $("lifePick").value;
   if (!body.ids) {
     if (everything) {
-      if (!confirm(questions[change.action](data.total, change))) return;
+      if (!confirm(questions[change.action](chosen(), change))) return;
       body.filter = data.filters;
+      body.except = [...excluded.keys()];
     } else body.ids = [...selected];
   }
   await send("api/decide", body, result => {
@@ -519,7 +541,8 @@ function saveLife(change) {
   else whileBusy(() => sendLife(change));
 }
 async function sendLife(change) {
-  const kept = new Set(selected), all = everything && data.total;
+  const kept = new Set(selected), left = new Map(excluded);
+  const all = everything && data.total;
   let saved, problem = "";
   try { saved = await call("api/life", { ...change, revision: data.revision }); }
   catch (error) {
@@ -530,8 +553,9 @@ async function sendLife(change) {
   await fetchList();
   for (const photo of data.photos) if (kept.has(photo.id)) selected.add(photo.id);
   if (all) {
-    everything = data.total === all;
-    if (!everything) say("Other photos match now, so the selection was cleared.");
+    everything = !!saved && data.total === all;
+    if (everything) left.forEach((value, id) => excluded.set(id, value));
+    else say("Other photos match now, so the selection was cleared.");
   }
   if (saved && !change.id) $("lifePick").value = saved.id;
   mark();
@@ -567,7 +591,8 @@ $("sort").addEventListener("change", event => filter({ sort: event.target.value 
 $("camera").addEventListener("change", event => filter({ camera: event.target.value }));
 $("life").addEventListener("change", event => filter({
   life: event.target.value, state: event.target.value ? "all" : "open" }));
-$("scan").addEventListener("click", () => filter({ scan: "" }));
+for (const name in only)
+  $(name).addEventListener("click", () => filter({ [name]: "" }));
 $("person").addEventListener("change", event => filter({
   person: event.target.value, state: event.target.value ? "all" : "open" }));
 $("like").addEventListener("click", () => filter({ like: "" }));
@@ -576,9 +601,15 @@ $("q").addEventListener("input", event => {
   clearTimeout(typing);
   typing = setTimeout(() => filter({ q: event.target.value }), 250);
 });
-// Selections cover one page, so nothing off-screen is changed by surprise.
-$("previous").addEventListener("click", () => { reset(); query.page--; load(); scrollTo(0, 0); });
-$("next").addEventListener("click", () => { reset(); query.page++; load(); scrollTo(0, 0); });
+// Only "Select all" lasts from page to page, to make exceptions on each.
+function turn(step) {
+  if (!everything) reset();
+  query.page += step;
+  load(everything);
+  scrollTo(0, 0);
+}
+$("previous").addEventListener("click", () => turn(-1));
+$("next").addEventListener("click", () => turn(1));
 $("selectPage").addEventListener("click", () => {
   reset();
   data.photos.forEach(photo => selected.add(photo.id));

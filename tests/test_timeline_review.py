@@ -89,6 +89,41 @@ def test_bulk_accept_leaves_decided_and_doubtful_photos_alone(setup):
     assert review.decisions["cam1"].date == "2018-XX-XX"
 
 
+def test_a_group_is_decided_at_once_with_exceptions(tmp_path):
+    db = open_index(tmp_path, create=True)
+    for name in ("top", "Noel/a", "Noel/b", "Noel/c", "Noel/more/d"):
+        add(db, name)
+    db.commit()
+    review = Review(db, tmp_path, ROOT)
+    assert review.matching({"folder": "Noel"}) == ["Noel/a", "Noel/b", "Noel/c"]
+    assert review._describe("top")["folder"] == ""
+    review.decide({"action": "event", "ids": ["Noel/a", "top"]})
+    event = review.decisions["top"].event
+    assert set(review.matching({"event": event})) == {"Noel/a", "top"}
+
+    change = {"action": "date", "date": "1994", "revision": review.revision}
+    change |= {"filter": {"folder": "Noel"}, "except": ["Noel/b", "elsewhere"]}
+    assert review.decide(change)["changed"] == 2
+    assert {key for key, d in review.decisions.items() if d.date} == {
+        "Noel/a",
+        "Noel/c",
+    }
+    everyone = {"filter": {"folder": "Noel"}, "except": ["Noel/b"]}
+    with pytest.raises(ReviewError, match="at least one"):
+        review.decide({**change, **everyone, "revision": review.revision})
+    db.close()
+
+
+def test_folders_show_photos_whose_first_copy_is_elsewhere(tmp_path):
+    db = open_index(tmp_path, create=True)
+    for folder in ("Album", "Noel"):
+        store(db, PhotoFile(ROOT / folder / "a.jpg", "s", "a"))
+    review = Review(db, tmp_path, ROOT)
+    assert review.matching({"folder": "Noel"}) == ["a"]
+    assert review.matching({"folder": "Album"}) == ["a"]
+    db.close()
+
+
 def test_accept_covers_at_most_one_page(setup, monkeypatch):
     monkeypatch.setattr("descan.timeline_review.PAGE_SIZE", 1)
     _, _, review = setup

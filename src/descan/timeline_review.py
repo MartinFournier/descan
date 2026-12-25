@@ -110,12 +110,18 @@ class Review:
         self.photos = {photo.id: photo for photo, _ in judged}
         self.evidence = {photo.id: result for photo, result in judged}
         self.stamps = dict(db.execute("SELECT path, stamp FROM file"))
-        self.names = {
-            photo.id: (
+        shown = {
+            photo.id: [
                 path.relative_to(root) if path.is_relative_to(root) else path
-            ).as_posix()
+                for path in photo.paths
+            ]
             for photo in self.photos.values()
-            for path in photo.paths[:1]
+        }
+        self.names = {key: paths[0].as_posix() for key, paths in shown.items()}
+        # Of every exact copy. The top folder has no name.
+        self.folders = {
+            key: ["/".join(path.parent.parts) for path in paths]
+            for key, paths in shown.items()
         }
         self.named = name_dates(self.photos, self.evidence, root, today)
         self.matches = load_matches(db)
@@ -247,7 +253,8 @@ class Review:
         group, state = query.get("group", ""), query.get("state", "open")
         camera, text = query.get("camera", ""), _folded(query.get("q", ""))
         scan, person = query.get("scan", ""), query.get("person", "")
-        life = query.get("life", "")
+        life, event = query.get("life", ""), query.get("event", "")
+        folder = query.get("folder", "")
         found = [
             photo_id
             for photo_id, photo in self.photos.items()
@@ -255,6 +262,8 @@ class Review:
             and (state == "all" or self._state(photo_id) == state)
             and (not camera or photo.camera == camera)
             and (not scan or str(photo.scan) == scan)
+            and (not event or self._event(photo_id) == event)
+            and (not folder or folder in self.folders[photo_id])
             and (not text or text in _folded(self.names[photo_id]))
             and (not person or self._person(photo_id) == person)
             and (not life or any(x.id == life for x in self._lives_of(photo_id)))
@@ -265,6 +274,9 @@ class Review:
         if query.get("sort") != "date":
             found.sort(key=lambda key: -self.helped.get(key, 0))
         return found
+
+    def _event(self, photo_id: str) -> str | None:
+        return self.decisions.get(photo_id, Decision()).event
 
     def _person(self, photo_id: str) -> str:
         if photo_id in self.proposed:
@@ -286,10 +298,10 @@ class Review:
         return {
             "id": photo_id,
             "name": self.names[photo_id],
+            "folder": self.folders[photo_id][0],
             "copies": len(photo.paths),
             "camera": photo.camera,
             "scan": str(photo.scan) if photo.scan else None,
-            "scanName": photo.scan.name if photo.scan else None,
             "suggested": result.suggested,
             "reasons": result.reasons,
             "options": ([] if result.options == [result.suggested] else result.options),
@@ -420,7 +432,12 @@ class Review:
         with self.lock:
             self._check_revision(request)
             if "filter" in request:
-                ids = self.matching(request["filter"])
+                excepted = set(request.get("except", []))
+                ids = [
+                    key
+                    for key in self.matching(request["filter"])
+                    if key not in excepted
+                ]
             else:
                 ids = list(dict.fromkeys(request.get("ids", [])))
             if not ids or any(photo_id not in self.photos for photo_id in ids):
