@@ -90,14 +90,16 @@ def clock_corrections(
     """
     Corrected dates for undecided photos, from approved ones by the same camera.
 
+    That is one camera, by its serial number: another of the same model has its own
+    clock, so photos that don't say which one took them are left out.
     A clock can be reset or put right at any time, so a correction covers only
     photos the camera dated between approved ones that agree, never beyond them.
     """
     cameras: dict[str, list[tuple[date, str]]] = defaultdict(list)
     for photo in photos.values():
         recorded = recorded_date(photo)
-        if photo.camera and photo.has_exposure and recorded:
-            cameras[photo.camera].append((recorded, photo.id))
+        if photo.device and photo.has_exposure and recorded:
+            cameras[photo.device].append((recorded, photo.id))
 
     results: dict[str, Assessment] = {}
     for members in cameras.values():
