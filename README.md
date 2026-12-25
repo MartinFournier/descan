@@ -39,6 +39,8 @@ descan-split ~/Scans ~/Out                     # write crops
 Each photo is written whole (not cropped or deskewed) as `<scan>_pNN.png`, then
 auto-oriented via face detection. Eyeball the `--debug` overlays before a real
 run; `descan-montage ~/Out/debug` tiles them into one grid to scan at a glance.
+Scans of the same name, in two folders for example, are refused: their crops would
+share names.
 
 | Flag | Purpose |
 |------|---------|
