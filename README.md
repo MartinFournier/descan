@@ -279,8 +279,7 @@ coordinates of a photo's life event if it has none of its own.
 
 ```bash
 pip install -e ".[dev]"
-pre-commit install           # optional: run ruff on every commit
-./scripts/gate.sh            # ruff format --check + ruff check (run before pushing)
+./scripts/gate.sh            # ruff and mypy (run before pushing)
 descan-fetch-models          # optional: without it, OCR tests are skipped
 pytest                       # tests
 ```
