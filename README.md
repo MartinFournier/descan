@@ -145,6 +145,7 @@ or rotated (not if edited or saved as JPEG). Review can then show one scan at a
 time, and dates copied from the scan file are flagged. A crop that fits several scans,
 such as two scans of one page saved twice, belongs to none of them until you delete the
 extra ones and run `link` again. A date that one of them has is only marked for checking.
+If a scan cannot be read, scan links stay uncertain until you fix or remove it and rerun.
 
 `stamps` reads printed dates (`'94 8 28`, `28/08/1994`, `AUG 94`) on your machine,
 with OCR models that `descan-fetch-models` downloads once (31 MB). It misses some and
