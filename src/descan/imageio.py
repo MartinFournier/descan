@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import struct
 import unicodedata
+import zlib
 from collections import defaultdict
 from collections.abc import Collection, Iterable
+from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
 import numpy as np
+from PIL import Image
 
 SUPPORTED_EXTENSIONS = {
     ".png",
@@ -65,7 +69,40 @@ def read_image(path: Path) -> np.ndarray:
     return image
 
 
-def write_png(path: Path, image: np.ndarray, compression: int) -> None:
+@dataclass(frozen=True)
+class Look:
+    """What a scan says of all its pixels, which each crop must repeat."""
+
+    profile: bytes | None = None  # ICC colour profile
+    dpi: float | None = None
+
+
+def read_look(path: Path) -> Look:
+    """The file's colour profile and resolution, where they also fit its crops."""
+    Image.MAX_IMAGE_PIXELS = None  # large scans are fine; only the header is read
+    try:
+        with Image.open(path) as image:
+            profile = image.info.get("icc_profile")
+            across, down = map(float, image.info.get("dpi", (0, 0)))
+    except (OSError, ValueError, TypeError, SyntaxError, ZeroDivisionError):
+        return Look()
+    # Pixels are read as RGB, so a gray or CMYK profile no longer applies to them.
+    if profile and profile[16:20] != b"RGB ":
+        profile = None
+    # Crops can be turned, so only one resolution for both directions is of use.
+    return Look(
+        profile or None, across if across == down and 1 < across < 1e6 else None
+    )
+
+
+def _chunk(kind: bytes, data: bytes) -> bytes:
+    checksum = zlib.crc32(kind + data)
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", checksum)
+
+
+def write_png(
+    path: Path, image: np.ndarray, compression: int, look: Look | None = None
+) -> None:
     """Write an image as PNG, supporting non-ASCII paths."""
     success, encoded = cv2.imencode(
         ".png",
@@ -76,7 +113,15 @@ def write_png(path: Path, image: np.ndarray, compression: int) -> None:
     if not success:
         raise OSError("OpenCV failed to encode PNG data")
 
-    encoded.tofile(path)
+    extra = b""
+    if look and look.profile:
+        extra += _chunk(b"iCCP", b"ICC profile\0\0" + zlib.compress(look.profile))
+    if look and look.dpi:
+        per_metre = round(look.dpi / 0.0254)
+        extra += _chunk(b"pHYs", struct.pack(">IIB", per_metre, per_metre, 1))
+    data = encoded.tobytes()
+    header = 33  # signature and IHDR, which these must follow
+    path.write_bytes(data[:header] + extra + data[header:])
 
 
 def resize_for_detection(

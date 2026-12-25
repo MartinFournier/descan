@@ -3,8 +3,10 @@ import sys
 import cv2
 import numpy as np
 import pytest
+from PIL import Image, ImageCms
 
 from descan import ingest
+from descan.imageio import read_look
 
 
 def write_scan(path, shade):
@@ -41,3 +43,18 @@ def test_scans_of_different_names_are_split(tmp_path, monkeypatch):
     assert sorted(path.name for path in out.iterdir()) == [
         f"scan00{scan}_p0{photo}.png" for scan in (1, 2) for photo in (1, 2)
     ]
+
+
+@pytest.mark.parametrize("kind", ["png", "tif", "jpg"])
+def test_crops_keep_the_colour_profile_and_resolution(tmp_path, monkeypatch, kind):
+    profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    scans, out = tmp_path / "scans", tmp_path / "out"
+    write_scan(scans / "plain.png", 30)
+    with Image.open(scans / "plain.png") as scan:
+        scan.save(scans / f"scan.{kind}", dpi=(600, 600), icc_profile=profile)
+    assert split(monkeypatch, scans, out) == 0
+    look = read_look(out / "scan_p01.png")
+    assert look.profile == profile
+    assert look.dpi == pytest.approx(600, abs=0.01)
+    plain = read_look(out / "plain_p01.png")
+    assert (plain.profile, plain.dpi) == (None, None)

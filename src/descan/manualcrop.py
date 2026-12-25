@@ -52,6 +52,7 @@ from descan.imageio import (
     SUPPORTED_EXTENSIONS,
     find_input_files,
     read_image,
+    read_look,
     same_output,
     write_png,
 )
@@ -215,6 +216,7 @@ def select_boxes(
 
 def process_scan(path: Path, args: argparse.Namespace, detector) -> int:
     image = read_image(path)
+    look = read_look(path)
 
     window = f"{path.name}  -  drag boxes, ESC/ENTER when done"
     try:
@@ -251,7 +253,7 @@ def process_scan(path: Path, args: argparse.Namespace, detector) -> int:
             cropped = rotate_right_angle(cropped, 1)
             rotation = 90
 
-        write_png(destination, cropped, args.png_compression)
+        write_png(destination, cropped, args.png_compression, look)
         logging.info(
             "  %s: %dx%d, orientation +%d°, faces=%d",
             destination.name,
