@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
+import unicodedata
 from collections.abc import Iterable, Mapping
 from dataclasses import astuple, dataclass
 from datetime import date
@@ -14,8 +16,31 @@ from descan.dates import format_range, is_plausible, parse_date
 
 PLAN_VERSION = 1
 STATUSES = ("dated", "unknown", "deferred")
-PLAN_KEYS = {"id", "file", "status", "date", "after"}
+PLAN_KEYS = {"id", "file", "status", "date", "after", "tag"}
+MAX_TAG = 40
 ABSENT = -1  # the person isn't in the photo
+
+
+def safe_name(text: str) -> str:
+    """Only letters, digits, apostrophes and single hyphens."""
+    kept = (
+        c if c.isalnum() or c in "'’" or unicodedata.category(c)[0] == "M" else "-"
+        for c in unicodedata.normalize("NFC", text)
+    )
+    return re.sub("-+", "-", "".join(kept)).strip("-")
+
+
+def clean_tag(text: str) -> str:
+    """
+    As it can stand in a file name: ``House in Laval`` is ``House-in-Laval``.
+
+    Never has an underscore, so the tag of a renamed file can be told from the rest.
+    """
+    tag = safe_name(text).strip("-'’")
+    if len(tag) > MAX_TAG:
+        whole = tag[: MAX_TAG + 1].rpartition("-")[0]
+        tag = (whole or tag[:MAX_TAG]).strip("-'’")
+    return tag
 
 
 @dataclass(frozen=True)
@@ -26,7 +51,8 @@ class Decision:
     approved date came from: such a date must not become proof for the next guess.
     ``event`` is shared by photos confirmed to belong together; ``person`` is the face
     confirmed as the person being followed, or ABSENT; ``life`` lists the life events
-    it belongs to. These only help to date photos and aren't exported.
+    it belongs to. These only help to date photos and aren't exported. ``tag`` stands
+    in the file name.
     """
 
     status: str | None = None
@@ -36,6 +62,7 @@ class Decision:
     event: str | None = None
     person: int | None = None
     life: tuple[str, ...] = ()
+    tag: str | None = None
 
     @property
     def decided(self) -> bool:
@@ -45,7 +72,7 @@ class Decision:
     @property
     def settled(self) -> bool:
         """Whether there is something to export."""
-        return self.decided or self.after is not None
+        return self.decided or self.after is not None or self.tag is not None
 
 
 def load_decisions(db: sqlite3.Connection) -> dict[str, Decision]:
@@ -58,6 +85,7 @@ def load_decisions(db: sqlite3.Connection) -> dict[str, Decision]:
             row["event_id"],
             row["person_face"],
             tuple(json.loads(row["life"] or "[]")),
+            row["tag"],
         )
         for row in db.execute("SELECT * FROM decision ORDER BY photo_id")
     }
@@ -69,10 +97,10 @@ def save_decisions(db: sqlite3.Connection, changes: Mapping[str, Decision]) -> N
         for photo_id, decision in changes.items():
             db.execute("DELETE FROM decision WHERE photo_id = ?", (photo_id,))
             if decision != Decision():
-                *values, life = astuple(decision)
+                *values, life, tag = astuple(decision)
                 db.execute(
-                    "INSERT INTO decision VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    (photo_id, *values, json.dumps(life) if life else None),
+                    "INSERT INTO decision VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (photo_id, *values, json.dumps(life) if life else None, tag),
                 )
 
 
@@ -130,6 +158,8 @@ def write_plan(
             entry["date"] = decision.date
         if decision.after:
             entry["after"] = decision.after
+        if decision.tag:
+            entry["tag"] = decision.tag
         entries.append(entry)
     text = json.dumps(
         {"version": PLAN_VERSION, "photos": entries}, indent=2, ensure_ascii=False
@@ -185,8 +215,14 @@ def read_plan(path: Path) -> tuple[dict[str, Decision], dict[str, str]]:
                 raise ValueError(f"{entry} has a wrong {', '.join(sorted(wrong))}")
             photo_id, status = entry["id"], entry.get("status")
             text = entry.get("date")
-            if status is None and "after" not in entry:
-                raise ValueError(f"{photo_id} has neither a status nor an after")
+            tag = entry.get("tag")
+            if status is None and "after" not in entry and not tag:
+                raise ValueError(f"{photo_id} has no status, after or tag")
+            if tag and tag != clean_tag(tag):
+                raise ValueError(
+                    f"{photo_id} has a tag that can't be used: {tag!r}. "
+                    f"Try {clean_tag(tag)!r}"
+                )
             if photo_id in plan:
                 raise ValueError(f"{photo_id} is listed twice")
             if status not in (None, "dated", "unknown"):
@@ -199,7 +235,10 @@ def read_plan(path: Path) -> tuple[dict[str, Decision], dict[str, str]]:
             if "file" in entry:
                 names[photo_id] = entry["file"]
             plan[photo_id] = Decision(
-                status, format_range(span) if span else None, entry.get("after")
+                status,
+                format_range(span) if span else None,
+                entry.get("after"),
+                tag=tag,
             )
     except (
         KeyError,

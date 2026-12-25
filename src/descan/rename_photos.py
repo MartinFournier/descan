@@ -25,7 +25,8 @@ Unknown date digits are written as ``X`` (EDTF, ISO 8601-2): ``1994-08-XX``,
 ``1994-XX-XX``, ``XXXX-XX-XX``. They sort after exact dates in the same period.
 
 With ``--timeline PLAN`` (from ``descan-timeline export``), approved dates and
-placements win over metadata. Pass it on every run, or metadata wins again.
+placements win over metadata, and an approved tag takes the place of ``<Name>``. Pass
+it on every run, or metadata and ``--name`` win again.
 
 Dry-run by default; pass --apply to actually rename. Nothing is ever overwritten,
 and ``--recover`` puts every file back if a run was cut short.
@@ -80,7 +81,9 @@ def parse_arguments() -> argparse.Namespace:
     )
     parser.add_argument("input_path", type=Path, help="Folder of photos.")
     parser.add_argument(
-        "--name", default="Person", help="Subject name. Default: Person."
+        "--name",
+        default="Person",
+        help="Subject name, for photos without a tag in the plan. Default: Person.",
     )
     parser.add_argument(
         "--strip",
@@ -102,7 +105,7 @@ def parse_arguments() -> argparse.Namespace:
         type=Path,
         default=None,
         metavar="PLAN",
-        help="Use the dates and placements approved in this plan "
+        help="Use the dates, placements and tags approved in this plan "
         "(from descan-timeline export).",
     )
     parser.add_argument(
@@ -122,6 +125,10 @@ def parse_arguments() -> argparse.Namespace:
     return parser.parse_args()
 
 
+# A prefix this script applied: its date, number and what follows.
+APPLIED = re.compile(rf"({FILENAME_DATE.pattern})__.+?_(?:p|seq)(\d+)__(.*)", re.DOTALL)
+
+
 def split_applied_prefix(stem: str) -> tuple[str | None, str]:
     """
     Undo a prefix this script applied, under any --name, so none are stacked.
@@ -130,25 +137,26 @@ def split_applied_prefix(stem: str) -> tuple[str | None, str]:
     Also accepts the older ``_p084__`` form.
     Returns (date-or-None, remaining-stem). A placeholder is not a date.
     """
-    match = re.match(
-        rf"({FILENAME_DATE.pattern})__.+?_(?:p|seq)\d+__(.*)", stem, re.DOTALL
-    )
+    match = APPLIED.match(stem)
     if not match:
         return None, stem
-    applied_date, base = match.groups()
+    applied_date, _, base = match.groups()
     if applied_date in (PLACEHOLDER_DATE, LEGACY_PLACEHOLDER_DATE):
         return None, base
     return applied_date, base
 
 
 def tie_key(image: Path) -> str:
-    """Name sort key that keeps already-applied seq999 before seq1000."""
-    return re.sub(
-        r"_(?:seq|p)(\d+)__",
-        lambda m: f"_seq{int(m[1]):09d}__",
-        image.name.casefold(),
-        count=1,
-    )
+    """
+    Name sort key that keeps the order of an earlier run.
+
+    seq999 comes before seq1000, whatever names or tags stand before them.
+    """
+    match = APPLIED.match(image.name)
+    if not match:
+        return image.name.casefold()
+    applied_date, number, base = match.groups()
+    return f"{applied_date}__{int(number):09d}__{base}".casefold()
 
 
 def clean_original(stem: str, strip_tokens: tuple[str, ...] = ()) -> str:
@@ -356,7 +364,9 @@ def rename(folder: Path, args: argparse.Namespace) -> int:
         index = args.start + offset
         base = clean_original(applied[image][1], tuple(args.strip))
         sequence = f"seq{index:0{index_width}d}"
-        name = f"{date_of[image]}__{args.name}_{sequence}__{base}{image.suffix.lower()}"
+        decision = plan.get(ids.get(image, ""), Decision())
+        subject = f"{decision.tag or args.name}_{sequence}"
+        name = f"{date_of[image]}__{subject}__{base}{image.suffix.lower()}"
         new_image = image.with_name(name)
         groups[image] = [
             (image, new_image),

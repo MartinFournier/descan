@@ -210,6 +210,42 @@ def test_timeline_plan_dates_order_and_reruns(tmp_path, monkeypatch, caplog):
     assert "  199X-XX-XX__Person_seq001__early.png" in caplog.messages
 
 
+@needs_exiftool
+def test_approved_tags_replace_the_name(tmp_path, monkeypatch):
+    photos = tmp_path / "photos"
+    photos.mkdir()
+    paths = [photos / f"{name}.png" for name in ("a", "b", "c")]
+    for shade, path in enumerate(paths):
+        image = np.full((16, 16, 3), shade * 40, np.uint8)
+        path.write_bytes(cv2.imencode(".png", image)[1].tobytes())
+    (photos / "a.png.xmp").write_text("<x/>")
+    found = read_photo_ids(paths)
+    a, b, _ = (found[path] for path in paths)
+    plan = tmp_path / "plan.json"
+
+    def rename(tags):
+        write_plan(plan, {key: Decision(tag=tag) for key, tag in tags.items()}, {})
+        return run_rename(monkeypatch, photos, "--timeline", str(plan))
+
+    first = rename({a: "Zoo", b: "Été-à-Laval"})
+    assert first == sorted(
+        [
+            "XXXX-XX-XX__Zoo_seq001__a.png",
+            "XXXX-XX-XX__Zoo_seq001__a.png.xmp",
+            "XXXX-XX-XX__Été-à-Laval_seq002__b.png",
+            "XXXX-XX-XX__Person_seq003__c.png",
+        ]
+    )
+    assert rename({a: "Zoo", b: "Été-à-Laval"}) == first
+    # A new tag replaces the old one, and none brings back the name.
+    assert rename({a: "Farm"}) == [
+        "XXXX-XX-XX__Farm_seq001__a.png",
+        "XXXX-XX-XX__Farm_seq001__a.png.xmp",
+        "XXXX-XX-XX__Person_seq002__b.png",
+        "XXXX-XX-XX__Person_seq003__c.png",
+    ]
+
+
 def test_unusable_plan_renames_nothing(tmp_path, monkeypatch):
     make_photo(tmp_path / "a.jpg")
     plan = tmp_path / "plan.json"

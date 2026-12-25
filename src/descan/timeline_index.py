@@ -16,7 +16,7 @@ from pathlib import Path
 from descan.dates import parse_date
 
 INDEX_NAME = "index.sqlite"
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 # Photos are keyed by a hash of their pixels' encoded data, so renames and
 # metadata edits keep their identity. Observations are what files say and are
@@ -160,6 +160,8 @@ CREATE TABLE became (
 """
 # How likely each age group is, read once a face is confirmed.
 AGES = "ALTER TABLE face ADD COLUMN ages BLOB;"
+# The word approved for the photo's file name.
+TAGS = "ALTER TABLE decision ADD COLUMN tag TEXT;"
 # From version N to N + 1.
 UPGRADES = {
     0: SCHEMA,
@@ -172,6 +174,7 @@ UPGRADES = {
     7: LIVES,
     8: SIDECARS,
     9: AGES,
+    10: TAGS,
 }
 
 

@@ -84,7 +84,8 @@ descan-rename ~/Out --apply --fallback-date 1994-XX-XX
 descan-rename ~/Out --timeline plan.json              # approved dates
 ```
 
-Renames to `YYYY-MM-DD__<Name>_seqNNN__<clean>.ext`, numbered `seqNNN` in ascending
+Renames to `YYYY-MM-DD__<Name>_seqNNN__<clean>.ext` (a tag approved in
+`descan-timeline review` takes the place of `<Name>`), numbered `seqNNN` in ascending
 capture-date order. Date comes from each photo's `.xmp` sidecar (or EXIF) via
 `exiftool`, and the sidecar is renamed alongside. The name is cleaned: crop
 suffixes (`_pNN`), sheet markers (`2x/3x`), and trailing `_1` are stripped, so
@@ -220,8 +221,22 @@ To decide a whole scan, event or folder at once, press its name on a card, then
 "Select all" with "Use suggested date" approves only consistent dates: photos already
 decided and dates to check are left alone. Go through those page by page.
 
+Review also suggests a tag for each file name, such as
+`1994-08-XX__House-in-Laval_seq012__beach.jpg`. It comes from the photo's life event
+(the shortest, if several), else from the tag you gave other photos of the same event,
+else from its folder without the date (`Noël 1994` gives `Noël`), which may be wrong.
+Use it, edit it, or type your own for everything selected. "Select all" with "Use
+suggested tag" leaves out tags from folders: approve those page by page. A photo has
+one tag, only approved ones reach file names, and renaming a life event later doesn't
+change them.
+
+File names travel with the photos you share, so nothing containing the name of a person
+in "Life events…" is suggested unless you open review with `--tag-people`. Names you
+haven't added there can't be recognised, in a folder name for example.
+
 Then `descan-rename ~/Photos --recursive --timeline <plan.json>` applies the plan
-to filenames (dry run first). Approved dates win over metadata, `seqNNN` follows
+to filenames (dry run first). Photos without a tag get the `--name` word. Approved dates
+win over metadata, `seqNNN` follows
 the placements, and ranges widen to what a name can hold (`1993/1996` becomes
 `199X-XX-XX`). Pass the plan on every run: it changes names, not metadata. Clearing
 a decision doesn't take its date out of a name; the run lists dates that have only

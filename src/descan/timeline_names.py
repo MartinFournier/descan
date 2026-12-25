@@ -79,7 +79,8 @@ NOT_COUNTED = (
 )
 
 
-def _plain(text: str) -> str:
+def plain(text: str) -> str:
+    """Without case or accents."""
     split = unicodedata.normalize("NFKD", text.replace("’", "'"))
     kept = "".join(c for c in split if not unicodedata.combining(c))
     return kept.casefold()
@@ -211,7 +212,7 @@ def read_names(names: tuple[str, ...], today: date) -> tuple[DateRange, str] | N
     months: Months | None = None
     source = ""
     for name in names:
-        text = COUNTER.sub(" ", _plain(name)).replace("_", " ")
+        text = COUNTER.sub(" ", plain(name)).replace("_", " ")
         if VAGUE.search(text):
             continue
         exact = _exact(text)
