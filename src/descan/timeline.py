@@ -2,6 +2,8 @@
 """
 Work out when each photo in a collection was taken.
 
+    descan-timeline build ~/Photos --scans ~/Scans  # all of the below, then review
+
     descan-timeline scan ~/Photos      # index dates and thumbnails
     descan-timeline link ~/Photos ~/Scans  # find each crop's scan (optional)
     descan-timeline stamps ~/Photos    # read dates printed on the photos
@@ -20,9 +22,11 @@ import argparse
 import logging
 import shlex
 import shutil
+import socket
 import sqlite3
 import sys
 import webbrowser
+from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
@@ -53,6 +57,24 @@ def parse_arguments() -> argparse.Namespace:
         help="Index directory. Default: one per folder in ~/.local/share/descan/.",
     )
 
+    serving = argparse.ArgumentParser(add_help=False)
+    serving.add_argument("--port", type=int, default=0, help="Default: any free port.")
+    serving.add_argument(
+        "--no-open", action="store_true", help="Print the address, don't open it."
+    )
+
+    build = commands.add_parser(
+        "build",
+        parents=[common, serving],
+        help="Run every step below that finds dates, then open the review.",
+    )
+    build.add_argument(
+        "--scans",
+        type=Path,
+        default=None,
+        metavar="DIR",
+        help="Folder of original scans, to find which one each crop was cut from.",
+    )
     scan = commands.add_parser(
         "scan",
         parents=[common],
@@ -100,14 +122,10 @@ def parse_arguments() -> argparse.Namespace:
         help="Write HTML contact sheets of the date evidence.",
     )
     report.add_argument("--open", action="store_true", help="Open it in a browser.")
-    review = commands.add_parser(
+    commands.add_parser(
         "review",
-        parents=[common],
+        parents=[common, serving],
         help="Decide dates in a browser page served to this machine only.",
-    )
-    review.add_argument("--port", type=int, default=0, help="Default: any free port.")
-    review.add_argument(
-        "--no-open", action="store_true", help="Print the address, don't open it."
     )
 
     export = commands.add_parser(
@@ -313,6 +331,52 @@ def run_export(photos: Path, directory: Path, output: Path | None) -> int:
     return 0
 
 
+def run_build(
+    photos: Path, directory: Path, scans: Path | None, port: int, open_browser: bool
+) -> int:
+    """Every step in order. Each skips what it did before, so a rerun resumes."""
+    from descan.models import MODELS, ModelMissing, require
+
+    # It can take hours, so what would stop a later step is checked first.
+    if scans and not scans.is_dir():
+        logging.error("Not a directory: %s", scans)
+        return 2
+    try:
+        for command in MODELS:
+            require(command)
+    except ModelMissing as error:
+        reason = str(error).partition(". Run")[0]
+        logging.error("%s. Run this once: descan-fetch-models", reason)
+        return 2
+    if directory.is_relative_to(photos):  # before anything is written in it
+        logging.error("The index can't be inside the photo folder.")
+        return 2
+    try:
+        socket.create_server(("127.0.0.1", port)).close()
+    except (OSError, OverflowError) as error:
+        logging.error("Can't use --port %d: %s", port, error)
+        return 2
+    if directory.exists():
+        with review_session(directory):
+            pass
+
+    steps: list[tuple[str, Callable[[], int]]] = [
+        ("Reading dates", lambda: run_scan(photos, directory, None)),
+        ("Reading printed dates", lambda: run_stamps(directory, False)),
+        ("Matching photos of the same scene", lambda: run_events(directory)),
+        ("Finding faces", lambda: run_faces(directory)),
+    ]
+    if scans:
+        steps.insert(1, ("Finding scans", lambda: run_link(directory, scans)))
+    for number, (title, step) in enumerate(steps, 1):
+        logging.info("\n%d/%d %s", number, len(steps), title)
+        status = step()
+        if status:
+            return status
+    logging.info("")
+    return run_review(photos, directory, port, open_browser)
+
+
 def main() -> int:
     args = parse_arguments()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -322,6 +386,9 @@ def main() -> int:
         return 2
     directory = (args.index or default_index_directory(photos)).expanduser().resolve()
     try:
+        if args.command == "build":
+            scans = args.scans.expanduser().resolve() if args.scans else None
+            return run_build(photos, directory, scans, args.port, not args.no_open)
         if args.command == "link":
             return run_link(directory, args.scans.expanduser().resolve())
         if args.command == "stamps":
