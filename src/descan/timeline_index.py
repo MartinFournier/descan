@@ -11,7 +11,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 INDEX_NAME = "index.sqlite"
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 # Photos are keyed by a hash of their pixels' encoded data, so renames and
 # metadata edits keep their identity. Observations are what files say and are
@@ -76,7 +76,9 @@ CREATE TABLE stamp (
     dates TEXT NOT NULL
 );
 """
-UPGRADES = {0: SCHEMA, 1: DECISIONS, 2: LINKS, 3: STAMPS}  # from version N to N + 1
+BASIS = "ALTER TABLE decision ADD COLUMN basis TEXT;"
+# From version N to N + 1.
+UPGRADES = {0: SCHEMA, 1: DECISIONS, 2: LINKS, 3: STAMPS, 4: BASIS}
 
 
 def data_directory() -> Path:
