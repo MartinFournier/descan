@@ -62,6 +62,7 @@ class Claim:
 
     def check(self) -> None:
         """Raise if any of it changed since. Nothing may be written then."""
+        self.require_exclusive()
         if not is_unchanged(self.image, self.stamp):
             raise OSError(
                 f"{self.image.name} changed, moved or is gone; run scan, then try again"
@@ -72,6 +73,11 @@ class Claim:
             )
         if self.sidecar and self.sidecar.is_symlink():
             raise OSError("it is a link now")
+
+    def require_exclusive(self) -> None:
+        """A sidecar with more than one possible owner is left alone."""
+        if self.shared:
+            raise OSError("the sidecar may also belong to another photo")
 
 
 @dataclass(frozen=True)
@@ -512,10 +518,12 @@ def undo(db: sqlite3.Connection, apply: bool) -> tuple[int, int]:
                 steps = _trace(rows, path, held, stamp)
                 if not steps:
                     continue
+                claim = files.claims[key, path]
+                claim.require_exclusive()
                 _check_place(path)
                 original = steps[-1]["original"]
                 if apply:
-                    _put_back(path, original, held, files.claims[key, path])
+                    _put_back(path, original, held, claim)
             except (OSError, LookupError) as error:
                 logging.warning("%s: left alone (%s)", path, error)
                 stuck = True
@@ -624,6 +632,7 @@ def withdraw(db: sqlite3.Connection, apply: bool) -> tuple[int, int]:
                 row["photo_id"] != photo_id for row in files.rows[key]
             ):
                 raise LookupError("written for the picture that was there before")
+            files.claims[key, path].require_exclusive()
             _check_place(path)
         except (OSError, LookupError) as error:
             logging.warning(
