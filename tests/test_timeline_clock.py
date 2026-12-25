@@ -246,3 +246,97 @@ def test_serial_numbers_are_read_from_photos(tmp_path):
     (copies,) = load_photos(db)
     assert copies.device is None  # they disagree
     db.close()
+
+
+@pytest.fixture
+def bulk(tmp_path):
+    """Photos of a camera a year slow, all approved in bulk, then two set right."""
+    db = open_index(tmp_path, create=True)
+    days = ["2008-02-01", *SLOW, "2008-05-10", "2008-05-20", "2008-08-01"]
+    for photo in shoot(*days).values():
+        seen = [Observation("image", TAG, "capture", photo.id, photo.id)]
+        store(
+            db,
+            PhotoFile(
+                photo.paths[0],
+                "s",
+                photo.id,
+                camera=photo.camera,
+                device=photo.device,
+                has_exposure=True,
+                observations=seen,
+            ),
+        )
+    store(db, PhotoFile(Path("/print.jpg"), "s", "print"))
+    db.commit()
+    review = Review(db, tmp_path, Path("/"))
+    review.decide({"action": "accept", "filter": {}, "revision": 0})
+    assert review.matching({}) == ["print"]
+    for day, right in SLOW.items():
+        review.decide({"action": "date", "ids": [day], "date": right})
+    yield review
+    db.close()
+
+
+WRONG = ["2008-05-10", "2008-05-20"]
+
+
+def test_photos_approved_in_bulk_come_back_if_the_clock_was_wrong(bulk):
+    assert bulk.matching({"group": "clock"}) == WRONG
+    assert bulk.matching({"state": "done"}) == ["2008-02-01", "2008-08-01", *SLOW]
+    # They keep their date until someone chooses.
+    assert load_decisions(bulk.db)["2008-05-10"].date == "2008-05-10"
+    shown = next(
+        photo for photo in bulk.listing({})["photos"] if photo["id"] == "2008-05-10"
+    )
+    assert (shown["doubted"], shown["status"]) == (True, "dated")
+    assert (shown["date"], shown["suggested"]) == ("2008-05-10", "2009-05-10")
+    assert shown["options"] == ["2009-05-10", "2008-05-10"]
+    # The same after a restart, and never all together.
+    again = Review(bulk.db, bulk.directory, Path("/"))
+    assert again.doubted == set(WRONG)
+    with pytest.raises(ReviewError, match="page by page"):
+        again.decide({"action": "accept", "filter": {}, "revision": 0})
+
+
+def test_corrections_of_photos_approved_in_bulk_can_be_used_and_undone(bulk):
+    bulk.decide({"action": "accept", "ids": [*WRONG, "2008-08-01"]})
+    for day in WRONG:
+        kept = load_decisions(bulk.db)[day]
+        assert (kept.date, kept.basis, kept.bulk) == (
+            day.replace("2008", "2009"),
+            "clock",
+            False,
+        )
+    assert bulk.decisions["2008-08-01"].date == "2008-08-01"  # not in doubt
+    assert not bulk.doubted
+    bulk.undo({})
+    assert bulk.doubted == set(WRONG)
+    bulk.undo({})  # one of the two that were set right
+    assert not bulk.doubted
+
+
+def test_keeping_the_cameras_date_says_that_its_clock_was_right(bulk):
+    day = WRONG[0]
+    keep = {"action": "date", "ids": [day], "date": day, "offered": True}
+    assert bulk.decide(keep)["changed"] == 1
+    assert not bulk.decisions[day].bulk
+    assert not bulk.doubted  # it was right in between, so the other may be too
+
+
+def test_a_doubted_date_is_no_proof_for_other_photos(bulk):
+    together = {"action": "event", "ids": [WRONG[0], "print"]}
+    bulk.decide(together)
+    assert bulk.assessments["print"].suggested is None
+    bulk.undo({})
+    bulk.undo({})
+    assert not bulk.doubted
+    bulk.decide(together)
+    assert bulk.assessments["print"].suggested == "2008-05-10"
+
+
+def test_photos_approved_in_bulk_that_fit_the_correction_stay_approved():
+    photos = shoot(*SLOW, "2008-05-10")
+    for text, found in (("2009", False), ("2009-05-10", False), ("2008", True)):
+        approved = {**SLOW, "2008-05-10": Decision("dated", text, bulk=True)}
+        assert bool(suggest(photos, approved)) == found

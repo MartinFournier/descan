@@ -207,10 +207,9 @@ If a camera's clock was wrong, date one of the first and one of the last photos 
 affected. When both are off by the same amount, "Camera clock corrections" offers the
 shifted date for that camera's photos in between, never for any before or after. This
 needs a serial number in the photos, since two cameras of one model have two clocks. Many
-compact cameras and phones write none, so nothing is offered for theirs. Look for this
-before approving in bulk: photos that have a date are offered nothing, without warning.
-If it's too late, show all of that camera's photos, select all and press "Decide
-later", then date those two.
+compact cameras and phones write none, so nothing is offered for theirs. Photos
+you approved with "Select all" come back to be reviewed if a correction says their date
+is wrong. They keep it until you choose, but don't help to date others meanwhile.
 
 In review, select photos (Shift for a run) and set a date or range (`1994`,
 `1994-08`, `1993/1996`), use the suggested date, mark it unknown, or place them

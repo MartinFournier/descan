@@ -153,6 +153,13 @@ class Review:
     def _reassess(self) -> None:
         """Add suggestions that follow from the decisions made so far."""
         self.assessments = dict(self.evidence)
+        clock = clock_corrections(self.photos, self.decisions, self.today)
+        # Approved in bulk, and wrong if that clock was: to be looked at after all.
+        self.doubted = {key for key in clock if self._has_date(key)}
+        # Until then they keep their date, but it is no proof for other photos.
+        decisions = dict(self.decisions)
+        for key in self.doubted:
+            decisions[key] = replace(decisions[key], basis="clock")
 
         def add(guesses: Mapping[str, Assessment]) -> None:
             for key, guess in guesses.items():
@@ -160,14 +167,14 @@ class Review:
 
         # In this order: a name says least, a confirmed event most.
         add(self.named)
-        add(batch_dates(self.batches, self.assessments, self.decisions))
+        add(batch_dates(self.batches, self.assessments, decisions))
         add(self._by_age())
-        add(face_suggestions(self.assessments, self.decisions, self.faces, self.today))
-        add(scene_dates(self.assessments, self.decisions, self.matches, self.names))
-        add(clock_corrections(self.photos, self.decisions, self.today))
-        add(event_dates(self.assessments, self.decisions))
+        add(face_suggestions(self.assessments, decisions, self.faces, self.today))
+        add(scene_dates(self.assessments, decisions, self.matches, self.names))
+        add(clock)
+        add(event_dates(self.assessments, decisions))
         self._add_limits()
-        self.helped = count_helped(self.assessments, self.decisions, self.matches)
+        self.helped = count_helped(self.assessments, decisions, self.matches)
         self.proposed = propose(self.faces, self.decisions)
         self._count_tags()
 
@@ -283,6 +290,8 @@ class Review:
         decision = self.decisions.get(photo_id, Decision())
         if decision.status == "deferred":
             return "deferred"
+        if photo_id in self.doubted:
+            return "open"
         return "done" if decision.status or decision.after else "open"
 
     def _has_date(self, photo_id: str) -> bool:
@@ -377,6 +386,7 @@ class Review:
             "options": ([] if result.options == [result.suggested] else result.options),
             "stamp": photo.stamp,
             "status": decision.status,
+            "doubted": photo_id in self.doubted,
             "date": decision.date,
             "after": self.names.get(decision.after or "", decision.after),
             "event": decision.event,
@@ -558,7 +568,7 @@ class Review:
         self, current: Mapping[str, Decision], shown: Mapping[str, str] | None
     ) -> dict[str, Decision]:
         """
-        Approve suggestions, without ever replacing a decision.
+        Approve suggestions, without replacing a decision someone looked at.
 
         With a filter (``shown``) most photos weren't on screen, so anything that
         needs a look is left out.
@@ -569,7 +579,8 @@ class Review:
         for key, old in current.items():
             result = self.assessments[key]
             span = parse_date(result.suggested or "")
-            if old.decided or not span:
+            seen = shown is None  # the only way to replace a doubted date
+            if not span or (old.decided and not (seen and key in self.doubted)):
                 continue
             if shown is not None and (
                 result.group not in BULK_GROUPS
@@ -584,7 +595,11 @@ class Review:
             if is_plausible(span, self.today):
                 text = format_range(span)
                 changes[key] = replace(
-                    old, status="dated", date=text, basis=self._basis(key, text)
+                    old,
+                    status="dated",
+                    date=text,
+                    basis=self._basis(key, text),
+                    bulk=not seen,
                 )
         if not changes:
             raise ReviewError(
@@ -631,6 +646,7 @@ class Review:
                     status="dated",
                     date=text,
                     basis=self._basis(key, text) if offered else None,
+                    bulk=False,
                 )
                 for key, old in current.items()
             }
@@ -638,7 +654,7 @@ class Review:
             return self._accept(current, request.get("filter"))
         if action in ("unknown", "deferred"):
             return {
-                key: replace(old, status=action, date=None, basis=None)
+                key: replace(old, status=action, date=None, basis=None, bulk=False)
                 for key, old in current.items()
             }
         if action == "event":
