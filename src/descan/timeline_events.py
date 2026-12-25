@@ -296,6 +296,51 @@ def event_dates(
     return results
 
 
+def count_helped(
+    assessments: Mapping[str, Assessment],
+    decisions: Mapping[str, Decision],
+    matches: Mapping[str, Mapping[str, Match]],
+) -> dict[str, int]:
+    """
+    How many photos without a date would get one to consider if this one had one.
+
+    Only first steps count: not what those photos would lead to in turn.
+    """
+    events: dict[str, set[str]] = defaultdict(set)
+    for photo_id, decision in decisions.items():
+        if decision.event and photo_id in assessments:
+            events[decision.event].add(photo_id)
+    dated = {key for key in decisions if _approved(decisions, key)}
+    lost = {
+        key
+        for key, known in assessments.items()
+        if _undecided(decisions, key) and not known.suggested and not known.trusted
+    }
+    # Once per event, not per photo: an event can hold thousands.
+    waiting = {
+        event: members & lost
+        for event, members in events.items()
+        if members.isdisjoint(dated)
+    }
+    helped = {}
+    for photo_id in assessments:
+        if not _undecided(decisions, photo_id):
+            continue
+        event = decisions.get(photo_id, Decision()).event or ""
+        members = waiting.get(event, set())
+        scene = {
+            other
+            for other in matches.get(photo_id, {})
+            if other in lost
+            and other not in members
+            and matches[other].keys().isdisjoint(dated)
+        }
+        count = len(members) - (photo_id in members) + len(scene - {photo_id})
+        if count:
+            helped[photo_id] = count
+    return helped
+
+
 def _from_event(known: Assessment, shared: DateRange, reason: str) -> Assessment | None:
     """The event's date for one photo; None when the photo's own already fits."""
     text = format_range(shared)
