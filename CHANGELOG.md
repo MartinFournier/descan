@@ -25,6 +25,7 @@ project follows [Semantic Versioning](https://semver.org/).
   (`Noël 1994`, `été 89`).
 - `descan-timeline review`: life events, people and places, which narrow the dates of
   the photos added to them. `scan` now reads GPS positions.
+- `descan-timeline review`: starts with the photos whose date would help others most.
 - `descan-rename --timeline PLAN`: use the plan's dates and placements.
 
 ### Changed

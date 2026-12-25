@@ -198,6 +198,10 @@ after another photo. Decisions save immediately, can be undone while review is
 open, and survive renames and rescans. The page is served only to this machine, and
 only one review of a folder can be open.
 
+Photos whose date would help others most come first: those that share a confirmed event
+or a scene with photos that have no date. Set Order to "By date" to go through them in
+time instead.
+
 "Select all" with "Use suggested date" approves only consistent dates: photos already
 decided and dates to check are left alone. Go through those page by page.
 

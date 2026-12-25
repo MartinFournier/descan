@@ -1,3 +1,4 @@
+import time
 from pathlib import Path
 
 import cv2
@@ -337,3 +338,43 @@ def test_bulk_accept_leaves_guesses_alone(index):
     assert review.assessments["other"].suggested
     with pytest.raises(ReviewError, match="page by page"):
         review.decide({"action": "accept", "filter": {"group": "event"}, "revision": 2})
+
+
+def test_helped_photos_are_counted_once_and_quickly():
+    ids = [str(number) for number in range(20_000)]
+    unknown = dict.fromkeys(ids, UNDATED)
+    decisions = {key: Decision(event="e") for key in ids[:-1]}
+    matches = {"0": {"1": PLACE, ids[-1]: PLACE}, "1": {"0": PLACE}, ids[-1]: {}}
+    started = time.monotonic()
+    helped = E.count_helped(unknown, decisions, matches)
+    assert time.monotonic() - started < 3  # minutes if each looks at all others
+    assert (helped["0"], helped["1"]) == (19_999, 19_998)
+    assert ids[-1] not in helped
+
+
+def test_photos_that_would_help_most_come_first(tmp_path):
+    db = open_index(tmp_path, create=True)
+    seen = Observation("image", "ExifIFD:DateTimeOriginal", "capture", "x", None)
+    for name in "abcdefg":
+        store(db, PhotoFile(Path(f"/photos/{name}.jpg"), "s", name))
+    exact = [Observation("image", seen.tag, "capture", "2019-07-04", "2019-07-04")]
+    camera = PhotoFile(Path("/photos/z.jpg"), "s", "z", has_exposure=True)
+    camera.observations = exact
+    store(db, camera)
+    db.commit()
+    review = Review(db, tmp_path, Path("/photos"))
+    pairs = [("c", "d"), ("c", "e"), ("f", "z")]
+    for first, second in pairs:
+        for one, other in ((first, second), (second, first)):
+            review.matches.setdefault(one, {})[other] = PLACE
+    review._reassess()
+    # Approving z would help f; z has a date, so f wouldn't help it.
+    assert review.helped == {"c": 2, "d": 1, "e": 1, "z": 1}
+    assert review.matching({})[:4] == ["c", "d", "e", "z"]
+    assert review.matching({"sort": "date"}) == [*"abcdefg", "z"]
+
+    review.decide({"action": "event", "ids": ["a", "b", "c"]})
+    assert review.helped["c"] == 4 and review.helped["a"] == 2
+    review.decide({"action": "date", "ids": ["c"], "date": "1994"})
+    assert review.helped == {"z": 1}  # the others have something to go by now
+    db.close()
