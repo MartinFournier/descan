@@ -21,12 +21,13 @@ GROUPS = {
     "life": "Narrowed by a life event",
     "face": "Dated by a face",
     "clock": "Camera clock corrections",
+    "batch": "Same print size, scanned together",
     "name": "Dated by a file or folder name",
     "check": "Dates to check",
     "undated": "No date",
 }
 # Groups whose dates come from other photos or from names. They prove nothing.
-GUESSES = ("event", "clock", "face", "name")
+GUESSES = ("event", "clock", "face", "batch", "name")
 CLAIMS = ("capture", "digitized", "filename")  # kinds that can date a photo
 SCANNER = re.compile(
     r"scan|perfection|expression \d|opticfilm|coolscan|v[5-8]\d\d photo", re.IGNORECASE

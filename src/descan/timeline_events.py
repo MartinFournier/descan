@@ -237,7 +237,7 @@ def load_matches(db: sqlite3.Connection) -> dict[str, dict[str, Match]]:
     return dict(matches)
 
 
-def _approved(decisions: Mapping[str, Decision], photo_id: str) -> DateRange | None:
+def approved_date(decisions: Mapping[str, Decision], photo_id: str) -> DateRange | None:
     """A date a person gave the photo, not one borrowed from others."""
     decision = decisions.get(photo_id, Decision())
     return parse_date(decision.date) if decision.date and not decision.basis else None
@@ -272,7 +272,7 @@ def event_dates(
             events[decision.event].append(photo_id)
 
     for members in events.values():
-        spans = [span for m in members if (span := _approved(decisions, m))]
+        spans = [span for m in members if (span := approved_date(decisions, m))]
         if not spans:
             continue
         shared = _shared_span(spans)
@@ -310,7 +310,7 @@ def count_helped(
     for photo_id, decision in decisions.items():
         if decision.event and photo_id in assessments:
             events[decision.event].add(photo_id)
-    dated = {key for key in decisions if _approved(decisions, key)}
+    dated = {key for key in decisions if approved_date(decisions, key)}
     lost = {
         key
         for key, known in assessments.items()
@@ -390,7 +390,7 @@ def scene_dates(
         dated = [
             (match, other, span)
             for other, match in found.items()
-            if other in names and (span := _approved(decisions, other))
+            if other in names and (span := approved_date(decisions, other))
         ]
         if not dated:
             continue
