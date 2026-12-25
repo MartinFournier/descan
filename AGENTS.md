@@ -36,7 +36,8 @@ Core split into small modules (the split pipeline is `imageio` -> `detect` ->
 - `descan-crop` = `manualcrop.py` — GUI, draw boxes for missed/mis-split photos.
 - `descan-rename` = `rename_photos.py` — dated renaming from `.xmp`/EXIF.
   Every move goes through `safe_rename.py`: never overwrite, and keep a record so
-  an interrupted run can be undone. Never call `Path.rename` on photos elsewhere.
+  an interrupted run can be undone. Never call `Path.rename` on photos: it overwrites;
+  `rename_new` can't.
 - `descan-montage` = `montage.py` — tile a directory of images into one grid.
 
 ## Environment gotchas

@@ -1,6 +1,8 @@
 """Whatever goes wrong, every photo and every edit must still exist."""
 
 import contextlib
+import ctypes
+import errno
 import os
 import random
 import shutil
@@ -74,16 +76,16 @@ def test_failure_at_any_moment_puts_everything_back(
     write(tmp_path, *(f"p{i}.jpg" for i in range(5)), "p0.jpg.xmp")
     before = tree(tmp_path)
     calls = 0
-    real = Path.rename
+    real = M.rename_new
 
-    def failing(self, target):
+    def failing(source, target):
         nonlocal calls
         calls += 1
         if calls == moment:
             raise error("now")
-        return real(self, target)
+        return real(source, target)
 
-    monkeypatch.setattr(Path, "rename", failing)
+    monkeypatch.setattr(M, "rename_new", failing)
     if error is OSError:
         assert rename(monkeypatch, tmp_path, "--apply") == 2
     else:
@@ -99,15 +101,15 @@ def test_killed_run_blocks_the_next_until_recovered(tmp_path, monkeypatch, momen
     script = f"""
 import os, sys
 from pathlib import Path
-from descan import rename_photos as R
+from descan import rename_photos as R, safe_rename as M
 R.read_dates = lambda *_: {{}}
-real, calls = Path.rename, [0]
-def rename(self, target):
+real, calls = M.rename_new, [0]
+def rename(source, target):
     calls[0] += 1
     if calls[0] == {moment}:
         os._exit(9)  # power cut
-    return real(self, target)
-Path.rename = rename
+    return real(source, target)
+M.rename_new = rename
 sys.argv = ["x", {str(tmp_path)!r}, "--apply"]
 R.main()
 """
@@ -357,25 +359,25 @@ def test_recovery_can_be_cut_short_too(tmp_path, monkeypatch, moment):
     write(tmp_path, *(f"p{i}.jpg" for i in range(5)), "p0.jpg.xmp")
     before = tree(tmp_path)
     calls = 0
-    real = Path.rename
+    real = M.rename_new
 
     def stopping(limit):
-        def step(self, target):
+        def step(source, target):
             nonlocal calls
             calls += 1
             if calls >= limit:
                 raise Stop
-            return real(self, target)
+            return real(source, target)
 
         return step
 
     with monkeypatch.context() as patched:
-        patched.setattr(Path, "rename", stopping(9))
+        patched.setattr(M, "rename_new", stopping(9))
         with pytest.raises(Stop):  # it can't put the files back either
             rename(patched, tmp_path, "--apply")
     calls = 0
     with monkeypatch.context() as patched:
-        patched.setattr(Path, "rename", stopping(moment))
+        patched.setattr(M, "rename_new", stopping(moment))
         with contextlib.suppress(Stop):
             rename(patched, tmp_path, "--recover")
     if (tmp_path / M.JOURNAL).exists():
@@ -396,6 +398,110 @@ def test_a_name_taken_at_the_last_moment_is_not_overwritten(tmp_path, monkeypatc
     assert rename(monkeypatch, tmp_path, "--apply") == 2
     assert (tmp_path / "a.jpg").read_bytes() == b"a.jpg"
     assert b"new" in contents(tmp_path)
+
+
+def appears(monkeypatch, wanted):
+    """Another program makes a file just before one is moved to that name."""
+    real = M.rename_new
+
+    def late(source, target):
+        if wanted(source, target) and not target.exists():
+            target.write_bytes(b"competitor")
+        return real(source, target)
+
+    monkeypatch.setattr(M, "rename_new", late)
+
+
+def test_a_file_that_appears_just_before_the_move_survives(tmp_path, monkeypatch):
+    write(tmp_path, "a.jpg", "a.jpg.xmp", "b.jpg")
+    before = tree(tmp_path)
+    with monkeypatch.context() as patched:
+        appears(patched, lambda _, target: target.name.endswith("__b.jpg"))
+        assert rename(patched, tmp_path, "--apply") == 2
+    after = tree(tmp_path)
+    (rival,) = after.keys() - before.keys()
+    assert after.pop(rival) == b"competitor"
+    assert after == before
+    assert not (tmp_path / M.JOURNAL).exists()
+
+
+@pytest.mark.parametrize("phase", ["staging", "placing"])
+def test_a_file_that_appears_during_recovery_survives(tmp_path, monkeypatch, phase):
+    write(tmp_path, "a.jpg", "a.jpg.xmp", "b.jpg")
+    before = tree(tmp_path)
+
+    def stop(*_):
+        raise Stop
+
+    with monkeypatch.context() as patched:
+        real = M.rename_new
+        limit = {"staging": 2, "placing": 5}[phase]
+        calls = iter(range(limit))
+        patched.setattr(
+            M,
+            "rename_new",
+            lambda *a: real(*a) if next(calls, None) is not None else stop(),
+        )
+        with pytest.raises(Stop):
+            M.apply_moves(
+                tmp_path,
+                [
+                    (tmp_path / name, tmp_path / f"new_{name}")
+                    for name in sorted(before)
+                ],
+            )
+    with monkeypatch.context() as patched:
+        appears(patched, lambda _, target: target.name == "a.jpg")
+        assert rename(patched, tmp_path, "--recover") == 2
+    assert (tmp_path / "a.jpg").read_bytes() == b"competitor"
+    assert contents(tmp_path) == sorted([*before.values(), b"competitor"])
+    # Once it is out of the way, nothing is lost.
+    (tmp_path / "a.jpg").rename(tmp_path / "rival")
+    assert rename(monkeypatch, tmp_path, "--recover") == 0
+    assert tree(tmp_path) == {**before, "rival": b"competitor"}
+
+
+@pytest.mark.parametrize("number", [errno.EINVAL, errno.ENOSYS, errno.ENOTSUP])
+@pytest.mark.skipif(sys.platform != "linux", reason="replaces a Linux call")
+def test_a_drive_without_safe_renames_is_refused(tmp_path, monkeypatch, caplog, number):
+    write(tmp_path, "a.jpg", "b.jpg")
+    before = tree(tmp_path)
+
+    class Library:
+        def renameat2(self, *_):
+            ctypes.set_errno(number)
+            return -1
+
+    monkeypatch.setattr(M.ctypes, "CDLL", lambda *_, **__: Library())
+    assert rename(monkeypatch, tmp_path, "--apply") == 2
+    assert "can't rename without" in caplog.text
+    assert tree(tmp_path) == before
+
+
+@pytest.mark.parametrize("cut", [False, True])
+def test_a_change_of_case_only(tmp_path, monkeypatch, cut):
+    """Also on drives that ignore case: set DESCAN_CASEFOLD to a folder on one."""
+    folder = Path(os.environ.get("DESCAN_CASEFOLD", tmp_path)) / f"case{cut}"
+    folder.mkdir()
+    write(folder, "Beach.jpg", "Beach.jpg.xmp")
+    before = tree(folder)
+    moves = [(folder / name, folder / name.lower()) for name in before]
+    if cut:
+        real, calls = M.rename_new, iter(range(3))
+
+        def stop(*arguments):
+            if next(calls, None) is None:
+                raise Stop
+            return real(*arguments)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(M, "rename_new", stop)
+            with pytest.raises(Stop):
+                M.apply_moves(folder, moves)
+        assert M.recover(folder) == 2
+        assert tree(folder) == before
+    M.apply_moves(folder, moves)
+    assert tree(folder) == {name.lower(): data for name, data in before.items()}
 
 
 def test_a_sidecar_added_while_planning_stops_the_run(tmp_path, monkeypatch, caplog):
