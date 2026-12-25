@@ -300,17 +300,23 @@ def _from_event(known: Assessment, shared: DateRange, reason: str) -> Assessment
     """The event's date for one photo; None when the photo's own already fits."""
     text = format_range(shared)
     if known.trusted or known.group == "clock":
-        days = [known.suggested] if known.suggested else known.options
-        near = [
-            day
-            for day in days
-            if (own := parse_date(day)) and _shared_span([own, shared])
-        ]
-        if len(near) == 1 and not known.suggested:  # which reading of a stamp is right
-            return Assessment(known.group, near[0], [reason], [text])
-        if near:
+
+        def fits(day: str | None) -> bool:
+            own = parse_date(day or "")
+            return bool(own and _shared_span([own, shared]))
+
+        if fits(known.suggested):
             return None
-        says = " or ".join(days)
+        # Only what the photo itself carries; names are on offer too.
+        near = [day for day in known.own if fits(day)]
+        if len(near) == 1:
+            if not known.suggested:  # which reading of a stamp is right
+                return Assessment(known.group, near[0], [reason], [text])
+            found = f"{reason}, which fits its own date {near[0]}"
+            return Assessment("check", near[0], [found], [text])
+        if near and not known.suggested:
+            return None
+        says = known.suggested or " or ".join(known.own)
     else:
         own = parse_date(known.suggested or "")
         if not own:

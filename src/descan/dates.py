@@ -99,7 +99,8 @@ def format_range(span: DateRange) -> str:
     first, last = span
     if (first.month, first.day, last.month, last.day) == (1, 1, 12, 31):
         return f"{first.year:04d}/{last.year:04d}"
-    return f"{first.isoformat()}/{last.isoformat()}"
+    months = f"{first:%Y-%m}/{last:%Y-%m}"
+    return months if parse_date(months) == span else f"{first}/{last}"
 
 
 def parse_metadata_date(value: object) -> str | None:

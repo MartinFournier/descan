@@ -9,8 +9,16 @@ from html import escape
 from itertools import groupby
 from pathlib import Path
 
-from descan.timeline_evidence import GROUPS, Assessment, Photo, assess, load_photos
+from descan.timeline_evidence import (
+    GROUPS,
+    Assessment,
+    Photo,
+    assess,
+    load_photos,
+    with_guess,
+)
 from descan.timeline_index import stamp_path, thumbnail_path
+from descan.timeline_names import name_dates
 
 PAGE_SIZE = 120
 
@@ -67,7 +75,7 @@ def card(photo: Photo, assessment: Assessment, directory: Path, output: Path) ->
         f"<strong>{assessment.suggested or 'No date'}</strong>",
         f"<div>{escape(path.name)}</div>",
     ]
-    if len(assessment.options) > 1:
+    if any(option != assessment.suggested for option in assessment.options):
         parts.append(f"<div>Could be {' or '.join(assessment.options)}</div>")
     if len(photo.paths) > 1:
         parts.append(f'<div class="muted">{len(photo.paths)} exact copies</div>')
@@ -99,14 +107,20 @@ def navigation(counts: dict[str, int], current: str) -> str:
     return f"<nav>{''.join(items)}</nav>"
 
 
-def write_report(db: sqlite3.Connection, directory: Path, today: date) -> Path:
+def write_report(
+    db: sqlite3.Connection, directory: Path, root: Path, today: date
+) -> Path:
     """Write the report into the index directory and return its first page."""
     output = directory / "report"
     output.mkdir(exist_ok=True)
     for stale in output.glob("*.html"):
         stale.unlink()
 
-    judged = [(photo, assess(photo, today)) for photo in load_photos(db)]
+    photos = {photo.id: photo for photo in load_photos(db)}
+    found = {key: assess(photo, today) for key, photo in photos.items()}
+    for key, hint in name_dates(photos, found, root, today).items():
+        found[key] = with_guess(found[key], hint)
+    judged = [(photo, found[key]) for key, photo in photos.items()]
     grouped = {
         group: sorted(
             (item for item in judged if item[1].group == group),
@@ -147,7 +161,8 @@ def write_report(db: sqlite3.Connection, directory: Path, today: date) -> Path:
         "face": "Appear in review, once photos of one person are dated.",
         "clock": "Appear in review, once a few of a camera's photos are dated.",
         "check": "Conflicts, scanner dates and other doubtful values.",
-        "undated": "No usable date in the image, sidecar or filename.",
+        "name": "Only a name suggests when: often right, sometimes not.",
+        "undated": "No usable date in the image, sidecar or any name.",
     }
     rows = "".join(
         f'<p><a href="{g}-1.html">{GROUPS[g]}</a>: <b>{counts[g]}</b><br>'

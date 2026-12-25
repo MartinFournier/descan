@@ -41,6 +41,7 @@ from descan.timeline_faces import (
     propose,
 )
 from descan.timeline_index import stamp_path, thumbnail_path
+from descan.timeline_names import name_dates
 from descan.timeline_plan import (
     ABSENT,
     Decision,
@@ -93,6 +94,7 @@ class Review:
             for photo in self.photos.values()
             for path in photo.paths[:1]
         }
+        self.named = name_dates(self.photos, self.evidence, root, today)
         self.matches = load_matches(db)
         self.feature_ids, self.features = load_features(db)
         self.comparable = set(self.feature_ids)
@@ -108,7 +110,8 @@ class Review:
             for key, guess in guesses.items():
                 self.assessments[key] = with_guess(self.assessments[key], guess)
 
-        # In this order: a face says least, a confirmed event most.
+        # In this order: a name says least, a confirmed event most.
+        add(self.named)
         add(face_suggestions(self.assessments, self.decisions, self.faces, self.today))
         add(scene_dates(self.assessments, self.decisions, self.matches, self.names))
         add(clock_corrections(self.photos, self.decisions, self.today))
@@ -273,7 +276,11 @@ class Review:
     def _basis(self, photo_id: str, text: str) -> str | None:
         """The guess a date on offer comes from; None if the photo itself says it."""
         shown, own = self.assessments[photo_id], self.evidence[photo_id]
-        if text in (own.suggested, *own.options):
+        if own.group == "name" and text in own.options:
+            return "name"
+        # Other photos may have told which reading of a stamp is right.
+        borrowed = not own.suggested and text == shown.suggested
+        if text in (own.suggested, *own.options) and not borrowed:
             return None
         return shown.group if shown.group in GUESSES else "event"
 
