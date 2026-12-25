@@ -47,6 +47,8 @@ Core split into small modules (the split pipeline is `imageio` -> `detect` ->
   `timeline_events.py` (same scene, events), `timeline_faces.py` (one person's faces),
   `timeline_clock.py` (camera clock corrections),
   `timeline_names.py` (dates in file and folder names: offered, never trusted),
+  `timeline_life.py` (life events, people, places: what the reviewer says, so they
+  limit dates instead of guessing them),
   `timeline_report.py` (HTML),
   `timeline_plan.py` (decisions, plan file), `timeline_review.py` (local server).
   Must never write to photos or sidecars.

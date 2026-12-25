@@ -133,6 +133,25 @@ def test_scan_reads_heic(index):
 
 
 @needs_exiftool
+@needs_exiftool
+def test_scan_reads_signed_gps_positions(index):
+    photos, directory, db = index
+    west = ("-GPSLatitude=45.5", "-GPSLatitudeRef=N")
+    west += ("-GPSLongitude=73.25", "-GPSLongitudeRef=W")
+    make_photo(photos / "a.jpg", 10, *west)
+    make_photo(photos / "b.jpg", 20, *west)
+    sidecar = photos / "b.jpg.xmp"
+    tag(sidecar, "-XMP-exif:GPSLatitude=-33.5", "-XMP-exif:GPSLongitude=-70.5")
+    make_photo(photos / "c.jpg", 30, *(t.partition("=")[0] + "=0" for t in west[::2]))
+    T.scan(db, photos, directory)
+    rows = db.execute("SELECT path, source, raw FROM observation WHERE kind = 'gps'")
+    assert sorted((Path(path).name, source, raw) for path, source, raw in rows) == [
+        ("a.jpg", "image", "45.500000, -73.250000"),
+        ("b.jpg", "image", "45.500000, -73.250000"),
+        ("b.jpg", "sidecar", "-33.500000, -70.500000"),
+    ]
+
+
 def test_full_disk_stops_the_scan_and_can_be_resumed(index, monkeypatch):
     photos, directory, db = index
     make_photo(photos / "a.jpg", 90)

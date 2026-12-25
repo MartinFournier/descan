@@ -22,6 +22,8 @@ project follows [Semantic Versioning](https://semver.org/).
 - `descan-timeline review`: suggests corrections for cameras with a wrong clock.
 - `descan-timeline review` and `report`: offer dates found in file and folder names
   (`Noël 1994`, `été 89`).
+- `descan-timeline review`: life events, people and places, which narrow the dates of
+  the photos added to them. `scan` now reads GPS positions.
 - `descan-rename --timeline PLAN`: use the plan's dates and placements.
 
 ### Changed

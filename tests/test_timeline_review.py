@@ -422,6 +422,7 @@ def test_server_needs_the_secret_and_a_local_host(setup, monkeypatch):
         assert ask("POST", decide, body, **{"Content-Type": "text/plain"})[0] == 400
         assert P.load_decisions(db) == {}
         json_type = {"Content-Type": "application/json"}
+        assert ask("POST", decide, "[" * 200_000, **json_type)[0] == 400
         assert ask("POST", decide, body, **json_type)[0] == 200
         assert P.load_decisions(db)["scan1"].status == "unknown"
         assert ask("GET", photos)[0] == 200

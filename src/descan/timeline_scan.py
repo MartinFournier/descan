@@ -31,6 +31,8 @@ OPTIONS = ["-G1", "-a", "-time:all", "-Make", "-Model", "-Software"] + [
     "-ExposureTime",
     "-FNumber",
     "-ImageDataHash",
+    "-GPSLatitude#",
+    "-GPSLongitude#",
 ]
 
 
@@ -113,6 +115,20 @@ def metadata_observations(record: dict, source: str) -> list[Observation]:
             )
         )
     return observations
+
+
+def gps_observation(record: dict, source: str) -> Observation | None:
+    """Where it was taken, in signed degrees; 0, 0 is a camera without a fix."""
+    for group in ("Composite", "XMP-exif"):
+        try:
+            latitude = float(record[f"{group}:GPSLatitude"])
+            longitude = float(record[f"{group}:GPSLongitude"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if (latitude or longitude) and abs(latitude) <= 90 and abs(longitude) <= 180:
+            raw = f"{latitude:.6f}, {longitude:.6f}"
+            return Observation(source, "GPS", "gps", raw, None)
+    return None
 
 
 def filename_observation(path: Path) -> Observation | None:
@@ -212,9 +228,12 @@ def read_batch(
                 for item in metadata_observations(records.get(sidecar, {}), "sidecar")
                 if item.kind != "filesystem"
             ]
-        name = filename_observation(image)
-        if name:
-            photo.observations.append(name)
+        extra = [
+            gps_observation(record, "image"),
+            gps_observation(records.get(sidecar, {}), "sidecar") if sidecar else None,
+            filename_observation(image),
+        ]
+        photo.observations += [item for item in extra if item]
 
         thumbnail = thumbnail_path(directory, identity)
         if not thumbnail.exists():

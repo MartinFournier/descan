@@ -161,6 +161,21 @@ disagrees doesn't stop bulk approval of a good camera date. This includes a full
 found only in the filename. Seasons are northern, and the name of the photo folder
 itself is ignored.
 
+In review, "Life events…" holds what you know: a move, a trip, a house, or a person's
+birth and death (`1931/2004`), each with dates, coordinates, both or neither. Add
+photos to one and their dates are narrowed to it: `199X` in a house you left in 1994
+becomes `1990/1994`, a reading of `3 4 '94` that doesn't fit drops out, and a date that
+contradicts it is flagged. A photo can be in several. Spans over 15 years only rule
+dates out. If one person is marked as the one `faces` follows, their life limits every
+photo you confirmed them in; to follow someone else, first press "Forget face" on those
+photos. Photos are offered a life event when another photo of
+their event or scan is in it, when they were taken within 1 km of it, or when their
+date fits a dated one with coordinates. That is only an offer.
+
+`scan` reads GPS positions already in photos and sidecars; run it again on an older
+index. No map service is used. Places stay in the index: they aren't exported or
+written to photos. The report lists each photo's coordinates, so mind who you send it to.
+
 If a camera's clock was wrong, date one of the first and one of the last photos it
 affected. When both are off by the same amount, "Camera clock corrections" offers the
 shifted date for that camera's photos in between, never for any before or after. Two

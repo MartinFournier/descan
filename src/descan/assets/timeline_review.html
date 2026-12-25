@@ -56,6 +56,12 @@ dialog { color: inherit; background: var(--card); border: 1px solid var(--line);
 dialog img { display: block; max-width: 100%; max-height: 74vh; margin: 10px auto; }
 .face { width: 72px; height: 72px; object-fit: cover; border-radius: 4px; }
 #faces button { padding: 4px; }
+#lives { width: 640px; }
+#lives form { display: grid; gap: 10px; margin-top: 12px; }
+#lives label:not(.row) { display: grid; gap: 2px; }
+#lifeList { max-height: 40vh; overflow-y: auto; }
+#lifeList .row { padding: 4px; border-bottom: 1px solid var(--line); }
+#lifeList span { flex: 1; overflow-wrap: anywhere; }
 #evidence { font: 12px/1.5 ui-monospace, monospace; overflow-wrap: anywhere; }
 </style>
 </head>
@@ -63,20 +69,22 @@ dialog img { display: block; max-width: 100%; max-height: 74vh; margin: 10px aut
 <header>
   <div class="row top">
     <div><h1>Review photo dates</h1><div id="progress" class="muted"></div></div>
-    <button id="undo">Undo</button>
+    <div class="row"><button id="openLives">Life events…</button>
+      <button id="undo">Undo</button></div>
   </div>
   <div id="groups" class="row" role="group" aria-label="Evidence"></div>
   <div class="row filters">
-    <label>Show <select id="state">
+    <label>Show <select id="state" autocomplete="off">
       <option value="open">To review</option><option value="deferred">Decide later</option>
       <option value="done">Decided</option><option value="all">All</option>
     </select></label>
-    <label>Camera <select id="camera"><option value="">Any</option></select></label>
-    <label id="personFilter" hidden>Person <select id="person">
+    <label>Camera <select id="camera" autocomplete="off"><option value="">Any</option></select></label>
+    <label id="personFilter" hidden>Person <select id="person" autocomplete="off">
       <option value="">Any</option><option value="maybe">Might be them</option>
-      <option value="yes">Confirmed</option>
+      <option value="yes">Confirmed</option><option value="no">Not them</option>
     </select></label>
-    <label>Name <input id="q" type="search"></label>
+    <label id="lifeFilter" hidden>Life event <select id="life" autocomplete="off"></select></label>
+    <label>Name <input id="q" type="search" autocomplete="off"></label>
     <button id="scan" hidden></button>
     <button id="like" hidden></button>
   </div>
@@ -107,6 +115,12 @@ dialog img { display: block; max-width: 100%; max-height: 74vh; margin: 10px aut
     <button data-action="split">Not this event</button>
     <button data-action="person" hidden>Same person</button>
     <button data-action="absent" hidden>Not this person</button>
+    <button data-action="forget" hidden>Forget face</button>
+    <span id="lifeActions" class="row" hidden>
+      <select id="lifePick" aria-label="Life event"></select>
+      <button data-action="attach">Add to it</button>
+      <button data-action="detach">Take out of it</button>
+    </span>
     <button data-action="clear">Clear decision</button>
   </div>
   <div id="placing" class="row" hidden>
@@ -123,10 +137,31 @@ dialog img { display: block; max-width: 100%; max-height: 74vh; margin: 10px aut
     scan, or can't be shown. If you changed it, run scan and open the review again.</p>
   <div id="evidence"></div>
 </dialog>
+<dialog id="lives" aria-labelledby="livesTitle">
+  <div class="row top"><strong id="livesTitle">Life events, people and places</strong>
+    <button id="closeLives">Close</button></div>
+  <div id="lifeList"></div>
+  <form id="lifeForm">
+    <strong id="lifeTitle"></strong>
+    <label>Name <input id="lifeName" autocomplete="off" maxlength="100" required
+      placeholder="House in Laval"></label>
+    <label>Kind <select id="lifeKind"><option value="event">Event or place</option>
+      <option value="person">Person</option></select></label>
+    <label><span id="lifeDatesLabel"></span>
+      <input id="lifeDates" autocomplete="off"></label>
+    <label>Coordinates, if known (kept on this computer)
+      <input id="lifeWhere" autocomplete="off" placeholder="45.5017, -73.5673"></label>
+    <label id="lifeFollowed" class="row"><input id="lifeFollow" type="checkbox">
+      This is the person whose faces I confirm</label>
+    <div class="row"><button class="primary">Save</button>
+      <button id="newLife" type="button">New</button></div>
+    <div id="lifeMessage" role="status"></div>
+  </form>
+</dialog>
 <script nonce="__NONCE__">
 const $ = id => document.getElementById(id);
 const query = { group: "", state: "open", camera: "", scan: "", like: "",
-  person: "", q: "", page: 1 };
+  person: "", life: "", q: "", page: 1 };
 const selected = new Set();
 let data = null, everything = false, placing = null, last = null, latest = 0, busy = 0;
 
@@ -194,7 +229,7 @@ async function fetchList() {
     if (!data) return;
     // The list on screen is still the previous one.
     Object.assign(query, data.filters, { page: data.page });
-    for (const name of ["state", "camera", "q"]) $(name).value = query[name];
+    for (const name of ["state", "camera", "life", "q"]) $(name).value = query[name];
     mark();
   }
 }
@@ -272,6 +307,14 @@ function card(photo, index) {
   for (const reason of photo.reasons) node.append(element("div", "reason", reason));
   if (confirmed) node.append(element("div", "decided", "Shows the person"));
   if (photo.event) node.append(element("div", "decided", "Event " + photo.event.slice(0, 4)));
+  for (const name of photo.life) node.append(element("div", "decided", name));
+  for (const offer of photo.offers) {
+    const button = element("button", "view", `Add to ${offer.name}?`);
+    button.title = offer.why;
+    button.addEventListener("click",
+      () => decide({ action: "attach", ids: [photo.id], life: offer.id }));
+    node.append(button, " ");
+  }
   node.append(element("div"));
   if (photo.comparable || photo.scene) {
     const like = element("button", "view", photo.scene ? `Similar (${photo.scene})` : "Similar");
@@ -305,10 +348,17 @@ function render() {
   $("personFilter").hidden = !data.faces;
   $("person").value = query.person;
   $("state").value = query.state;
-  for (const name of ["person", "absent"])
+  for (const name of ["person", "absent", "forget"])
     document.querySelector(`[data-action="${name}"]`).hidden = !query.person;
+  const lives = data.lives.map(life => [life.name, life.id]);
+  $("lifeFilter").hidden = $("lifeActions").hidden = !lives.length;
+  const picked = $("lifePick").value;
+  $("lifePick").replaceChildren(...lives.map(life => new Option(...life)));
+  if (lives.some(([, id]) => id === picked)) $("lifePick").value = picked;
+  $("life").replaceChildren(new Option("Any", ""), ...lives.map(life => new Option(...life)));
+  $("life").value = query.life;
   $("like").hidden = !query.like;
-  document.querySelectorAll("#groups button, #state, #camera, #person, #q, #scan").forEach(
+  document.querySelectorAll("#groups button, #state, #camera, #person, #life, #q, #scan").forEach(
     control => { control.disabled = !!query.like; });
   $("grid").replaceChildren(...data.photos.map(card));
   $("empty").hidden = data.total > 0;
@@ -366,14 +416,19 @@ const questions = {
   split: n => `Take all ${n} matching photos out of their events?`,
   person: n => `Confirm the proposed face in all ${n} matching photos?`,
   absent: n => `Say the person is in none of the ${n} matching photos?`,
+  forget: n => `Forget whether the person is in all ${n} matching photos?`,
+  attach: n => `Add all ${n} matching photos to ${pickedLife()}?`,
+  detach: n => `Take all ${n} matching photos out of ${pickedLife()}?`,
   clear: n => `Clear every decision on all ${n} matching photos?`,
   date: (n, change) => `Set the date of all ${n} matching photos to ${change.date}?` +
     replaced(),
 };
+const pickedLife = () => $("lifePick").selectedOptions[0].text;
 const replaced = () => data.dated ? ` ${data.dated} already decided will be replaced.` : "";
 const decide = change => whileBusy(() => submit(change));
 async function submit(change) {
   const body = { ...change, revision: data.revision };
+  if (["attach", "detach"].includes(body.action)) body.life ??= $("lifePick").value;
   if (!body.ids) {
     if (everything) {
       if (!confirm(questions[change.action](data.total, change))) return;
@@ -382,7 +437,11 @@ async function submit(change) {
   }
   await send("api/decide", body, result => {
     placing = null;
-    return `Saved ${result.changed}.` +
+    const life = data.lives.find(life => life.id === body.life)?.name;
+    const what = body.action === "attach" ? `Added ${result.changed} to ${life}.`
+      : body.action === "detach" ? `Took ${result.changed} out of ${life}.`
+      : `Saved ${result.changed}.`;
+    return what +
       (result.skipped ? ` ${result.skipped} left as they were.` : "");
   });
 }
@@ -409,6 +468,87 @@ function show(photo) {
     ["No dates recorded"]).map(text => element("div", "", text)));
   $("viewer").showModal();
 }
+let editing = null;
+function sayLife(text, error = false) {
+  $("lifeMessage").textContent = text;
+  $("lifeMessage").classList.toggle("reason", error);
+}
+function editLife(life) {
+  editing = life ? life.id : null;
+  $("lifeTitle").textContent = life ? `Change ${life.name}` : "Add one";
+  $("lifeName").value = life?.name ?? "";
+  $("lifeKind").value = life?.kind ?? "event";
+  $("lifeDates").value = life?.dates ?? "";
+  $("lifeWhere").value = life?.where ?? "";
+  $("lifeFollow").checked = !!life?.followed;
+  sayLife("");
+  showKind();
+}
+function showKind() {
+  const person = $("lifeKind").value === "person";
+  $("lifeFollowed").hidden = !person || !data.faces;
+  $("lifeDatesLabel").textContent = person ? "Birth/death, if known" : "Dates, if known";
+  $("lifeDates").placeholder = person ? "1931/2004, or 1931/ if alive"
+    : "1994-07, 1988/1996, or 2010/ if ongoing";
+}
+function listLives() {
+  $("lifeList").replaceChildren(...data.lives.map(life => {
+    const row = element("div", "row");
+    const about = [life.dates, life.where, `${life.photos} photos`,
+      life.followed && "faces followed"].filter(Boolean).join(" · ");
+    const change = element("button", "", "Change"), remove = element("button", "", "Remove");
+    change.setAttribute("aria-label", "Change " + life.name);
+    remove.setAttribute("aria-label", "Remove " + life.name);
+    change.addEventListener("click", () => { editLife(life); $("lifeName").focus(); });
+    remove.addEventListener("click", () => {
+      if (confirm(`Remove ${life.name}?`))
+        saveLife({ id: life.id, remove: true });
+    });
+    row.append(element("span", "", `${life.name} (${about})`), change, remove);
+    return row;
+  }));
+}
+function saveLife(change) {
+  if (busy) sayLife("Still saving, try again.", true);
+  else whileBusy(() => sendLife(change));
+}
+async function sendLife(change) {
+  const kept = new Set(selected), all = everything && data.total;
+  let saved, problem = "";
+  try { saved = await call("api/life", { ...change, revision: data.revision }); }
+  catch (error) {
+    problem = error.message;
+    if (!error.stale && !error.lost) { sayLife(problem, true); return; }
+  }
+  if (saved && change.remove && query.life === change.id) query.life = "";
+  await fetchList();
+  for (const photo of data.photos) if (kept.has(photo.id)) selected.add(photo.id);
+  if (all) {
+    everything = data.total === all;
+    if (!everything) say("Other photos match now, so the selection was cleared.");
+  }
+  if (saved && !change.id) $("lifePick").value = saved.id;
+  mark();
+  listLives();
+  if (saved) editLife(null);
+  sayLife(saved ? "Saved." : problem, !saved);
+  $("lifeName").focus();
+}
+$("openLives").addEventListener("click", () => {
+  if (!data) return;
+  listLives();
+  editLife(null);
+  $("lives").showModal();
+});
+$("closeLives").addEventListener("click", () => $("lives").close());
+$("newLife").addEventListener("click", () => { editLife(null); $("lifeName").focus(); });
+$("lifeKind").addEventListener("change", showKind);
+$("lifeForm").addEventListener("submit", event => {
+  event.preventDefault();
+  saveLife({ id: editing, name: $("lifeName").value, kind: $("lifeKind").value,
+    dates: $("lifeDates").value, where: $("lifeWhere").value,
+    followed: $("lifeFollow").checked });
+});
 $("large").addEventListener("error", () => {
   if (!$("large").hasAttribute("src")) return;
   $("large").hidden = true;
@@ -418,6 +558,8 @@ $("closeViewer").addEventListener("click", () => $("viewer").close());
 $("viewer").addEventListener("close", () => $("large").removeAttribute("src"));
 $("state").addEventListener("change", event => filter({ state: event.target.value }));
 $("camera").addEventListener("change", event => filter({ camera: event.target.value }));
+$("life").addEventListener("change", event => filter({
+  life: event.target.value, state: event.target.value ? "all" : "open" }));
 $("scan").addEventListener("click", () => filter({ scan: "" }));
 $("person").addEventListener("change", event => filter({
   person: event.target.value, state: event.target.value ? "all" : "open" }));
@@ -451,16 +593,18 @@ $("place").addEventListener("click", () => {
 $("cancelPlace").addEventListener("click", () => { placing = null; mark(); $("place").focus(); });
 $("undo").addEventListener("click", () => whileBusy(() =>
   send("api/undo", { revision: data.revision },
-    result => `Undid the last change (${result.changed}).`)));
+    result => `Undid ${result.what}.`)));
 new ResizeObserver(([entry]) => document.documentElement.style.setProperty(
   "--bar", `${entry.target.offsetHeight}px`)).observe(document.querySelector(".bar"));
 document.addEventListener("keydown", event => {
-  if (event.key !== "Escape" || $("viewer").open || !data) return;
+  if (event.key !== "Escape" || document.querySelector("dialog[open]") || !data) return;
   if (event.target.matches("input, select")) return;
   placing = null;
   reset();
   mark();
 });
+// Going back in the browser can bring back old values the list doesn't use.
+for (const name of ["state", "camera", "person", "life", "q"]) $(name).value = query[name];
 load();
 </script>
 </body>
