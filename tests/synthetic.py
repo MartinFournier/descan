@@ -208,10 +208,15 @@ class Reviewer:
         everything = {"state": "all"}
         self._do(action="accept", filter=everything, revision=self.review.revision)
 
-    def date(self, keys: list[str]) -> None:
+    def accept_corrections(self) -> None:
+        """Those of camera clocks, page by page."""
+        while found := self.review.matching({"group": "clock"}):
+            self._do(action="accept", ids=found[:PAGE_SIZE])
+
+    def date(self, keys: list[str], exactly: bool = False) -> None:
         for key in keys:
-            month = f"{self.truth[key].day:%Y-%m}"
-            self._do(action="date", ids=[key], date=month)
+            day = self.truth[key].day.isoformat()
+            self._do(action="date", ids=[key], date=day if exactly else day[:7])
 
     def date_the_first(self, count: int) -> None:
         """The month of the photo listed first, then the event it belongs to."""
@@ -288,6 +293,11 @@ def report(title: str, made: Collection, reviewer: Reviewer) -> None:
     print(f"\n{title}: {reviewer.actions} action(s)")
     print(f"  approved: {len(found[True])} right, {len(found[False])} wrong", end="")
     print(f" {dict(faults)}" if faults else "")
+    if review.doubted:
+        wrong = len(review.doubted.intersection(found[False]))
+        print(
+            f"  back to review: {len(review.doubted)} approved, {wrong} of them wrong"
+        )
     print("  " + "still open".ljust(12) + "".join(c.rjust(17) for c in COLUMNS))
     for group, row in sorted(offers(made, review).items()):
         cells = "".join(str(row[column] or "-").rjust(17) for column in COLUMNS)
@@ -306,6 +316,13 @@ def main() -> None:
         for count in (10, 30):
             reviewer.date_the_first(count)
             report(f"{count} more dated by hand, with their events", made, reviewer)
+        slow = [key for key, truth in made.truth.items() if truth.fault == "clock"]
+        slow.sort(key=lambda key: made.truth[key].day)
+        for key in slow[:1] + slow[-1:]:
+            reviewer.date([key], exactly=True)
+        report("The slow camera's first and last photo dated", made, reviewer)
+        reviewer.accept_corrections()
+        report("Its corrections accepted", made, reviewer)
         db.close()
 
 

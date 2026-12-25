@@ -56,8 +56,8 @@ def test_batch_accept_by_camera_leaves_the_rest_open(setup):
     chosen = {"camera": "Canon", "state": "open"}
     review.decide({"action": "accept", "filter": chosen, "revision": 0})
     assert P.load_decisions(db) == {
-        "cam1": P.Decision("dated", "2019-07-04"),
-        "cam2": P.Decision("dated", "2019-07-05"),
+        "cam1": P.Decision("dated", "2019-07-04", bulk=True),
+        "cam2": P.Decision("dated", "2019-07-05", bulk=True),
     }
     assert review.matching({}) == ["scan1", "scan2"]
     with pytest.raises(ReviewError, match="changed"):

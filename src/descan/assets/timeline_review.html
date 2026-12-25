@@ -314,7 +314,7 @@ function card(photo, index) {
   const [text, style] = photoDate(photo);
   node.prepend(pick);
   node.append(element("span", style, text), element("div", "", photo.name));
-  if (!photo.status || photo.status === "deferred") for (const option of photo.options) {
+  if (!photo.status || photo.status === "deferred" || photo.doubted) for (const option of photo.options) {
     const button = element("button", "view", option);
     button.title = "Set this date";
     button.addEventListener("click",
