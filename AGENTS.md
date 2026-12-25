@@ -48,6 +48,7 @@ Core split into small modules (the split pipeline is `imageio` -> `detect` ->
   `timeline_clock.py` (camera clock corrections),
   `timeline_names.py` (dates in file and folder names: offered, never trusted),
   `timeline_batches.py` (same-size prints on consecutive scans: offered, untuned),
+  `timeline_ages.py` (apparent age of the followed person only: offered),
   `timeline_life.py` (life events, people, places: what the reviewer says, so they
   limit dates instead of guessing them),
   `timeline_report.py` (HTML),

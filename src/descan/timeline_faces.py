@@ -145,7 +145,7 @@ def read_faces(db: sqlite3.Connection, model: Path) -> dict[str, int]:
                     )
                 db.execute("DELETE FROM face WHERE photo_id = ?", (photo_id,))
                 db.executemany(
-                    "INSERT INTO face VALUES (?, ?, ?, ?)",
+                    "INSERT INTO face VALUES (?, ?, ?, ?, NULL)",
                     [
                         (
                             photo_id,
