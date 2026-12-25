@@ -17,10 +17,12 @@ GROUPS = {
     "camera": "Camera dates",
     "sidecar": "Dates only in the sidecar",
     "stamp": "Dates printed on the photo",
+    "event": "Same event or scene",
     "clock": "Camera clock corrections",
     "check": "Dates to check",
     "undated": "No date",
 }
+GUESSES = ("event", "clock")  # groups whose dates come from other photos
 CLAIMS = ("capture", "digitized", "filename")  # kinds that can date a photo
 SCANNER = re.compile(
     r"scan|perfection|expression \d|opticfilm|coolscan|v[5-8]\d\d photo", re.IGNORECASE
@@ -57,6 +59,7 @@ class Assessment:
     reasons: list[str]
     options: list[str] = field(default_factory=list)  # to choose between
     trusted: bool = False  # the photo's own date is good; never borrow another
+    conflict: bool = False  # a guess that contradicts the photo
 
 
 def load_photos(db: sqlite3.Connection) -> list[Photo]:
@@ -112,13 +115,27 @@ def recorded_date(photo: Photo) -> date | None:
 
 
 def with_guess(known: Assessment, guess: Assessment) -> Assessment:
-    """Put a guess first, keeping what was known: other dates stay on offer."""
+    """
+    Add what other photos say. Every date stays on offer.
+
+    A guess with a date takes over. One without a date is only a hint, unless it
+    contradicts the photo: then nothing but the photo's own good date is suggested.
+    """
     days = [guess.suggested, *guess.options, known.suggested, *known.options]
+    group, suggested = known.group, known.suggested
+    if guess.suggested:
+        group, suggested = guess.group, guess.suggested
+    elif guess.conflict:
+        own = known.trusted and known.group not in GUESSES
+        group, suggested = "check", known.suggested if own else None
+    elif not known.suggested and not known.trusted:
+        group = guess.group
     return Assessment(
-        guess.group,
-        guess.suggested,
+        group,
+        suggested,
         [*guess.reasons, *known.reasons],
         list(dict.fromkeys(day for day in days if day)),
+        trusted=known.trusted,
     )
 
 

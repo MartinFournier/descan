@@ -143,6 +143,7 @@ def write_report(db: sqlite3.Connection, directory: Path, today: date) -> Path:
         "camera": "Consistent dates, with camera settings to back them up.",
         "sidecar": "The image has no date; probably typed in by hand.",
         "stamp": "Read from the print by OCR; compare with the picture of it.",
+        "event": "Appear in review, once a matching photo is dated.",
         "clock": "Appear in review, once a few of a camera's photos are dated.",
         "check": "Conflicts, scanner dates and other doubtful values.",
         "undated": "No usable date in the image, sidecar or filename.",
