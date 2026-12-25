@@ -54,6 +54,8 @@ button.primary, #groups [aria-pressed="true"] { background: var(--accent);
 dialog { color: inherit; background: var(--card); border: 1px solid var(--line);
   border-radius: 8px; padding: 16px; max-width: 96vw; max-height: 96vh; }
 dialog img { display: block; max-width: 100%; max-height: 74vh; margin: 10px auto; }
+.face { width: 72px; height: 72px; object-fit: cover; border-radius: 4px; }
+#faces button { padding: 4px; }
 #evidence { font: 12px/1.5 ui-monospace, monospace; overflow-wrap: anywhere; }
 </style>
 </head>
@@ -70,6 +72,10 @@ dialog img { display: block; max-width: 100%; max-height: 74vh; margin: 10px aut
       <option value="done">Decided</option><option value="all">All</option>
     </select></label>
     <label>Camera <select id="camera"><option value="">Any</option></select></label>
+    <label id="personFilter" hidden>Person <select id="person">
+      <option value="">Any</option><option value="maybe">Might be them</option>
+      <option value="yes">Confirmed</option>
+    </select></label>
     <label>Name <input id="q" type="search"></label>
     <button id="scan" hidden></button>
     <button id="like" hidden></button>
@@ -99,6 +105,8 @@ dialog img { display: block; max-width: 100%; max-height: 74vh; margin: 10px aut
     <button id="place">Place after…</button>
     <button data-action="event">Same event</button>
     <button data-action="split">Not this event</button>
+    <button data-action="person" hidden>Same person</button>
+    <button data-action="absent" hidden>Not this person</button>
     <button data-action="clear">Clear decision</button>
   </div>
   <div id="placing" class="row" hidden>
@@ -109,6 +117,7 @@ dialog img { display: block; max-width: 100%; max-height: 74vh; margin: 10px aut
 <dialog id="viewer" aria-labelledby="viewerName">
   <div class="row top"><strong id="viewerName"></strong>
     <button id="closeViewer">Close</button></div>
+  <div id="faces" class="row" role="group" aria-label="Mark the person"></div>
   <img id="large" alt="">
   <p id="noLarge" class="reason" hidden>The file is missing, has changed since the last
     scan, or can't be shown. If you changed it, run scan and open the review again.</p>
@@ -117,7 +126,7 @@ dialog img { display: block; max-width: 100%; max-height: 74vh; margin: 10px aut
 <script nonce="__NONCE__">
 const $ = id => document.getElementById(id);
 const query = { group: "", state: "open", camera: "", scan: "", like: "",
-  q: "", page: 1 };
+  person: "", q: "", page: 1 };
 const selected = new Set();
 let data = null, everything = false, placing = null, last = null, latest = 0, busy = 0;
 
@@ -210,6 +219,12 @@ function photoDate(photo) {
   if (photo.status === "unknown") return ["Unknown", "date decided"];
   return [photo.suggested ? photo.suggested + "?" : "No date", "date"];
 }
+function facePicture(photo, number) {
+  const image = element("img", "face");
+  image.loading = "lazy"; image.alt = "Face in " + photo.name;
+  image.src = `face/${encodeURIComponent(photo.id)}/${number}`;
+  return image;
+}
 function card(photo, index) {
   const node = element("article", "card");
   node.dataset.id = photo.id;
@@ -228,6 +243,9 @@ function card(photo, index) {
     stamp.src = "stamp/" + encodeURIComponent(photo.id);
     node.append(stamp);
   }
+  const confirmed = photo.person !== null && photo.person >= 0;
+  const face = confirmed ? photo.person : photo.proposed;
+  if (query.person && face !== null) node.append(facePicture(photo, face));
   const [text, style] = photoDate(photo);
   node.prepend(pick);
   node.append(element("span", style, text), element("div", "", photo.name));
@@ -252,6 +270,7 @@ function card(photo, index) {
   }
   if (photo.copies > 1) node.append(element("div", "muted", photo.copies + " exact copies"));
   for (const reason of photo.reasons) node.append(element("div", "reason", reason));
+  if (confirmed) node.append(element("div", "decided", "Shows the person"));
   if (photo.event) node.append(element("div", "decided", "Event " + photo.event.slice(0, 4)));
   node.append(element("div"));
   if (photo.comparable || photo.scene) {
@@ -283,8 +302,13 @@ function render() {
   if ($("camera").options.length === 1)
     $("camera").append(...data.cameras.map(name => new Option(name, name)));
   $("scan").hidden = !query.scan;
+  $("personFilter").hidden = !data.faces;
+  $("person").value = query.person;
+  $("state").value = query.state;
+  for (const name of ["person", "absent"])
+    document.querySelector(`[data-action="${name}"]`).hidden = !query.person;
   $("like").hidden = !query.like;
-  document.querySelectorAll("#groups button, #state, #camera, #q, #scan").forEach(
+  document.querySelectorAll("#groups button, #state, #camera, #person, #q, #scan").forEach(
     control => { control.disabled = !!query.like; });
   $("grid").replaceChildren(...data.photos.map(card));
   $("empty").hidden = data.total > 0;
@@ -340,6 +364,8 @@ const questions = {
   deferred: n => `Leave all ${n} matching photos for later?` + replaced(),
   event: n => `Put all ${n} matching photos in one event?`,
   split: n => `Take all ${n} matching photos out of their events?`,
+  person: n => `Confirm the proposed face in all ${n} matching photos?`,
+  absent: n => `Say the person is in none of the ${n} matching photos?`,
   clear: n => `Clear every decision on all ${n} matching photos?`,
   date: (n, change) => `Set the date of all ${n} matching photos to ${change.date}?` +
     replaced(),
@@ -366,6 +392,19 @@ function show(photo) {
   $("viewerName").textContent = photo.name;
   $("large").src = "image/" + encodeURIComponent(photo.id);
   $("large").alt = photo.name;
+  $("faces").replaceChildren(...Array.from({ length: photo.faces }, (_, number) => {
+    const button = element("button");
+    button.append(facePicture(photo, number));
+    button.title = "This is the person";
+    button.setAttribute("aria-label", `Face ${number + 1} is the person`);
+    button.setAttribute("aria-pressed", photo.person === number);
+    button.addEventListener("click", () => {
+      $("viewer").close();
+      decide({ action: "person", ids: [photo.id], face: number });
+    });
+    return button;
+  }));
+  if (photo.faces) $("faces").prepend(element("span", "", "Which one is the person?"));
   $("evidence").replaceChildren(...(photo.evidence.length ? photo.evidence :
     ["No dates recorded"]).map(text => element("div", "", text)));
   $("viewer").showModal();
@@ -380,6 +419,8 @@ $("viewer").addEventListener("close", () => $("large").removeAttribute("src"));
 $("state").addEventListener("change", event => filter({ state: event.target.value }));
 $("camera").addEventListener("change", event => filter({ camera: event.target.value }));
 $("scan").addEventListener("click", () => filter({ scan: "" }));
+$("person").addEventListener("change", event => filter({
+  person: event.target.value, state: event.target.value ? "all" : "open" }));
 $("like").addEventListener("click", () => filter({ like: "" }));
 let typing;
 $("q").addEventListener("input", event => {

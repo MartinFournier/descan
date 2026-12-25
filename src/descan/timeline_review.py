@@ -34,8 +34,20 @@ from descan.timeline_evidence import (
     load_photos,
     with_guess,
 )
+from descan.timeline_faces import (
+    face_picture,
+    face_suggestions,
+    load_faces,
+    propose,
+)
 from descan.timeline_index import stamp_path, thumbnail_path
-from descan.timeline_plan import Decision, find_cycle, load_decisions, save_decisions
+from descan.timeline_plan import (
+    ABSENT,
+    Decision,
+    find_cycle,
+    load_decisions,
+    save_decisions,
+)
 from descan.timeline_scan import is_unchanged, render_thumbnail
 
 PAGE_SIZE = 100
@@ -84,6 +96,8 @@ class Review:
         self.matches = load_matches(db)
         self.feature_ids, self.features = load_features(db)
         self.comparable = set(self.feature_ids)
+        self.faces = load_faces(db)
+        self.face_counts = Counter(photo_id for photo_id, _ in self.faces.owners)
         self._reassess()
 
     def _reassess(self) -> None:
@@ -94,10 +108,12 @@ class Review:
             for key, guess in guesses.items():
                 self.assessments[key] = with_guess(self.assessments[key], guess)
 
-        # In this order: a confirmed event says more than a scene that matches.
+        # In this order: a face says least, a confirmed event most.
+        add(face_suggestions(self.assessments, self.decisions, self.faces, self.today))
         add(scene_dates(self.assessments, self.decisions, self.matches, self.names))
         add(clock_corrections(self.photos, self.decisions, self.today))
         add(event_dates(self.assessments, self.decisions))
+        self.proposed = propose(self.faces, self.decisions)
 
     def _state(self, photo_id: str) -> str:
         decision = self.decisions.get(photo_id, Decision())
@@ -137,7 +153,7 @@ class Review:
             return self.similar(query["like"])
         group, state = query.get("group", ""), query.get("state", "open")
         camera, text = query.get("camera", ""), _folded(query.get("q", ""))
-        scan = query.get("scan", "")
+        scan, person = query.get("scan", ""), query.get("person", "")
         found = [
             photo_id
             for photo_id, photo in self.photos.items()
@@ -146,8 +162,17 @@ class Review:
             and (not camera or photo.camera == camera)
             and (not scan or str(photo.scan) == scan)
             and (not text or text in _folded(self.names[photo_id]))
+            and (not person or self._person(photo_id) == person)
         ]
+        if person == "maybe":
+            return sorted(found, key=lambda key: (-self.proposed[key][0], key))
         return sorted(found, key=self._order)
+
+    def _person(self, photo_id: str) -> str:
+        if photo_id in self.proposed:
+            return "maybe"
+        number = self.decisions.get(photo_id, Decision()).person
+        return "" if number in (None, ABSENT) else "yes"
 
     def _order(self, photo_id: str) -> tuple[str, str, str]:
         """By decided or suggested date, then keeping each scan's crops together."""
@@ -175,6 +200,9 @@ class Review:
             "date": decision.date,
             "after": self.names.get(decision.after or "", decision.after),
             "event": decision.event,
+            "faces": self.face_counts[photo_id],
+            "person": decision.person,
+            "proposed": self.proposed.get(photo_id, (0, None))[1],
             "scene": len(self.matches.get(photo_id, {})),
             "comparable": photo_id in self.comparable,
             "thumb": thumbnail_path(self.directory, photo_id).exists(),
@@ -211,6 +239,7 @@ class Review:
                 "cameras": sorted({p.camera for p in self.photos.values() if p.camera}),
                 "decided": sum(self._state(p) == "done" for p in self.photos),
                 "all": len(self.photos),
+                "faces": len(self.faces.owners),
                 "canUndo": bool(self.history),
                 "photos": [self._describe(p) for p in found[start : start + PAGE_SIZE]],
             }
@@ -326,6 +355,21 @@ class Review:
             return {key: replace(old, event=event) for key, old in current.items()}
         if action == "split":
             return {key: replace(old, event=None) for key, old in current.items()}
+        if action == "person":
+            if len(ids) > PAGE_SIZE:
+                raise ReviewError("Confirm faces one page at a time.")
+            number = request.get("face")
+            changes = {}
+            for key, old in current.items():
+                face = self.proposed[key][1] if key in self.proposed else None
+                face = number if number is not None else face
+                if type(face) is int and 0 <= face < self.face_counts[key]:
+                    changes[key] = replace(old, person=face)
+            if not changes:
+                raise ReviewError("No face is proposed here. Open a photo to pick one.")
+            return changes
+        if action == "absent":
+            return {key: replace(old, person=ABSENT) for key, old in current.items()}
         if action == "clear":
             return dict.fromkeys(ids, Decision())
         if action == "place":
@@ -414,7 +458,7 @@ def make_server(review: Review, port: int = 0) -> tuple[ThreadingHTTPServer, str
             elif route == "api/photos":
                 query = dict(parse_qsl(urlsplit(self.path).query))
                 self.json(review.listing(query))
-            elif route and route.startswith(("thumb/", "image/", "stamp/")):
+            elif route and route.startswith(("thumb/", "image/", "stamp/", "face/")):
                 kind, _, photo_id = route.partition("/")
                 self.send_picture(kind, photo_id)
             else:
@@ -422,10 +466,18 @@ def make_server(review: Review, port: int = 0) -> tuple[ThreadingHTTPServer, str
 
         def send_picture(self, kind: str, photo_id: str) -> None:
             try:
+                if kind == "face":
+                    photo_id, _, number = photo_id.rpartition("/")
                 if photo_id not in review.photos:
                     raise FileNotFoundError(photo_id)
                 if kind == "thumb":
                     data = thumbnail_path(review.directory, photo_id).read_bytes()
+                elif kind == "face":
+                    with review.lock:
+                        picture = face_picture(review.db, photo_id, int(number))
+                    if picture is None:
+                        raise FileNotFoundError(photo_id)
+                    data = picture
                 elif kind == "stamp":
                     data = stamp_path(review.directory, photo_id).read_bytes()
                 else:
