@@ -114,8 +114,7 @@ descan-timeline write ~/Photos                      # or list dates to put in si
 ```
 
 `build` can take a long time at first. Stop it whenever you like: the same command
-resumes, and later only looks at what is new, except that photos not found in any scan
-are looked for again (leave out the optional `--scans` to skip that). It runs these
+resumes, and later only looks at what is new. It runs these
 steps, which also work on their own:
 
 ```bash
@@ -143,7 +142,9 @@ photos dated only by a name, and undated.
 
 `link` finds crops in the original scans by exact pixels, even if renamed, trimmed
 or rotated (not if edited or saved as JPEG). Review can then show one scan at a
-time, and dates copied from the scan file are flagged.
+time, and dates copied from the scan file are flagged. A crop that fits several scans,
+such as two scans of one page saved twice, belongs to none of them until you delete the
+extra ones and run `link` again. A date that one of them has is only marked for checking.
 
 `stamps` reads printed dates (`'94 8 28`, `28/08/1994`, `AUG 94`) on your machine,
 with OCR models that `descan-fetch-models` downloads once (31 MB). It misses some and
