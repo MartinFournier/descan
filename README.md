@@ -105,16 +105,27 @@ time (not checked on Windows).
 ## `descan-timeline`
 
 ```bash
+descan-fetch-models                                 # once
+descan-timeline build ~/Photos --scans ~/Scans      # everything, then review
+descan-timeline export ~/Photos                     # save decisions as plan.json
+```
+
+`build` can take a long time at first. Stop it whenever you like: the same command
+resumes, and later only looks at what is new, except that photos not found in any scan
+are looked for again (leave out the optional `--scans` to skip that). It runs these
+steps, which also work on their own:
+
+```bash
 descan-timeline scan ~/Photos        # index dates and thumbnails; re-run to update
 descan-timeline link ~/Photos ~/Scans    # optional: find each crop's scan
-descan-fetch-models                      # once, before stamps, events or faces
 descan-timeline stamps ~/Photos          # optional: read dates printed on photos
 descan-timeline events ~/Photos          # optional: match photos of one scene
 descan-timeline faces ~/Photos           # optional: follow one person
 descan-timeline report ~/Photos --open   # contact sheets
 descan-timeline review ~/Photos          # decide dates in a browser
-descan-timeline export ~/Photos          # save decisions as plan.json
 ```
+
+`report` isn't part of `build`.
 
 Collects every date each photo and its sidecar carry, keeping conflicting values
 apart. Read-only: photos and sidecars are never modified, and nothing leaves your
