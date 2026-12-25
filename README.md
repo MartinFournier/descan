@@ -98,7 +98,8 @@ unverified. HEIC/HEIF files are renamed too (`descan-timeline` also reads them; 
 commands skip them).
 `seqNNN` widens past 999 photos; older `_pNNN__` prefixes are converted.
 
-No file is ever overwritten. If a rename is interrupted, `descan-rename ~/Out
+No file is ever overwritten, even one that appears during the run. Drives that can't
+promise that, such as most NFS shares, are refused: work on a local copy. If a rename is interrupted, `descan-rename ~/Out
 --recover` puts every file back under its old name. A photo that shares a sidecar
 with another file is skipped and reported. Only one rename of a folder can run at a
 time (not checked on Windows).

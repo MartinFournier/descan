@@ -7,10 +7,13 @@ A record of every move is saved first, so an interrupted run can be undone with
 
 from __future__ import annotations
 
+import ctypes
+import errno
 import json
 import os
 import re
 import secrets
+import sys
 import unicodedata
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping
@@ -377,10 +380,41 @@ def _walk(folder: Path, recursive: bool) -> Iterator[Path]:
             folders.clear()
 
 
+def rename_new(source: Path, target: Path) -> None:
+    """
+    Rename in one step that fails if the target exists, even if it just appeared.
+
+    Raises FileExistsError, or RenameError where the system can't promise that.
+    """
+    if sys.platform == "win32":
+        os.rename(source, target)  # never replaces a file there
+        return
+    names = os.fsencode(source), os.fsencode(target)
+    library = ctypes.CDLL(None, use_errno=True)
+    try:
+        if sys.platform == "darwin":
+            failed = library.renamex_np(*names, ctypes.c_uint(4))  # RENAME_EXCL
+        else:
+            here = ctypes.c_int(-100)  # AT_FDCWD
+            flag = ctypes.c_uint(1)  # RENAME_NOREPLACE
+            failed = library.renameat2(here, names[0], here, names[1], flag)
+        number = ctypes.get_errno() if failed else 0
+    except AttributeError:  # an old system
+        number = errno.ENOSYS
+    if number in (errno.EINVAL, errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP):
+        raise RenameError(
+            f"{source} was left alone: this drive or system can't rename without "
+            "the risk of overwriting a file. Copy the folder to a local drive first"
+        )
+    if number:
+        raise OSError(number, os.strerror(number), str(source), None, str(target))
+
+
 def _move(source: Path, target: Path) -> None:
-    if os.path.lexists(target) and not _same_name(source, target):
-        raise RenameError(f"{target} already exists")
-    source.rename(target)
+    try:
+        rename_new(source, target)
+    except FileExistsError as error:
+        raise RenameError(f"{target} already exists") from error
 
 
 def _save_journal(folder: Path, phase: str, entries: list[Entry]) -> None:
