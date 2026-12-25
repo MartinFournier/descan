@@ -51,6 +51,7 @@ Core split into small modules (the split pipeline is `imageio` -> `detect` ->
   `timeline_ages.py` (apparent age of the followed person only: offered),
   `timeline_life.py` (life events, people, places: what the reviewer says, so they
   limit dates instead of guessing them),
+  `timeline_tags.py` (suggested file name tags; only approved ones reach a plan),
   `timeline_report.py` (HTML),
   `timeline_plan.py` (decisions, plan file), `timeline_review.py` (local server),
   `timeline_write.py` (approved dates into sidecars, on request).

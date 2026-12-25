@@ -87,11 +87,16 @@ dialog img { display: block; max-width: 100%; max-height: 74vh; margin: 10px aut
       <option value="yes">Confirmed</option><option value="no">Not them</option>
     </select></label>
     <label id="lifeFilter" hidden>Life event <select id="life" autocomplete="off"></select></label>
+    <label>Tag <select id="tagged" autocomplete="off">
+      <option value="">Any</option><option value="maybe">Suggested</option>
+      <option value="no">None yet</option>
+    </select></label>
     <label>Name <input id="q" type="search" autocomplete="off"></label>
     <button id="scan" hidden></button>
     <button id="event" hidden></button>
     <button id="folder" hidden></button>
     <button id="batch" hidden></button>
+    <button id="tag" hidden></button>
     <button id="like" hidden></button>
   </div>
 </header>
@@ -127,6 +132,14 @@ dialog img { display: block; max-width: 100%; max-height: 74vh; margin: 10px aut
       <button data-action="attach">Add to it</button>
       <button data-action="detach">Take out of it</button>
     </span>
+    <form id="tagForm" class="row">
+      <input id="tagText" autocomplete="off" aria-label="Tag for the file name"
+        placeholder="Tag for the file name" maxlength="40" list="tags">
+      <datalist id="tags"></datalist>
+      <button>Set tag</button>
+    </form>
+    <button data-action="accepttag">Use suggested tag</button>
+    <button data-action="untag">Remove tag</button>
     <button data-action="clear">Clear decision</button>
   </div>
   <div id="placing" class="row" hidden>
@@ -167,14 +180,15 @@ dialog img { display: block; max-width: 100%; max-height: 74vh; margin: 10px aut
 <script nonce="__NONCE__">
 const $ = id => document.getElementById(id);
 const query = { group: "", state: "open", sort: "", camera: "", scan: "", like: "", event: "", folder: "", batch: "",
-  person: "", life: "", q: "", page: 1 };
+  person: "", life: "", tag: "", tagged: "", q: "", page: 1 };
 const selected = new Set();
 const excluded = new Map();  // from "Select all": whether each is decided
 const likes = new Map();  // names of the photos "Similar" was pressed on
 const base = path => path.split("/").pop();
 // Filters set from a card, and how each is shown.
 const only = { folder: value => "In " + base(value), scan: value => "From " + base(value),
-  event: value => "Event " + value.slice(0, 4), batch: () => "Same-size prints" };
+  event: value => "Event " + value.slice(0, 4), batch: () => "Same-size prints",
+  tag: value => "Tag " + value };
 let data = null, everything = false, placing = null, last = null, latest = 0, busy = 0;
 
 function element(tag, className, text) {
@@ -245,7 +259,7 @@ async function fetchList(keep = false) {
     if (!data) return;
     // The list on screen is still the previous one.
     Object.assign(query, data.filters, { page: data.page });
-    for (const name of ["state", "sort", "camera", "life", "q"]) $(name).value = query[name];
+    for (const name of ["state", "sort", "camera", "life", "tagged", "q"]) $(name).value = query[name];
     mark();
   }
 }
@@ -334,6 +348,24 @@ function card(photo, index) {
       () => decide({ action: "attach", ids: [photo.id], life: offer.id }));
     node.append(button, " ");
   }
+  if (photo.tagOffer) {
+    const { tag, why, sure } = photo.tagOffer;
+    const use = element("button", "view", `Tag ${tag}?`), edit = element("button", "view", "Edit tag");
+    use.title = why;
+    use.addEventListener("click", () => decide({ action: "tag", ids: [photo.id], tag }));
+    edit.setAttribute("aria-label", `Edit the tag suggested for ${photo.name}`);
+    edit.addEventListener("click", () => {
+      if (placing) return;
+      reset();
+      selected.add(photo.id);
+      last = index;
+      mark();
+      $("tagText").value = tag;
+      $("tagText").focus();
+    });
+    node.append(element("div"), use, " ", edit);
+    if (!sure) node.append(element("div", "muted", why));
+  }
   node.append(element("div"));
   if (photo.comparable || photo.scene) {
     const like = element("button", "view", photo.scene ? `Similar (${photo.scene})` : "Similar");
@@ -380,9 +412,11 @@ function render() {
   if (lives.some(([, id]) => id === picked)) $("lifePick").value = picked;
   $("life").replaceChildren(new Option("Any", ""), ...lives.map(life => new Option(...life)));
   $("life").value = query.life;
+  $("tagged").value = query.tagged;
+  $("tags").replaceChildren(...data.tags.map(tag => new Option(tag)));
   $("like").hidden = !query.like;
   $("like").textContent = `Similar to ${likes.get(query.like)} ✕`;
-  document.querySelectorAll("#groups button, #state, #sort, #camera, #person, #life, #q, #scan, #event, #folder, #batch").forEach(
+  document.querySelectorAll("#groups button, #state, #sort, #camera, #person, #life, #tagged, #q, #scan, #event, #folder, #batch, #tag").forEach(
     control => { control.disabled = !!query.like; });
   if (query.person === "maybe") $("sort").disabled = true;  // the likeliest come first
   $("grid").replaceChildren(...data.photos.map(card));
@@ -403,7 +437,7 @@ function mark() {
   $("count").textContent = `${count} selected`;
   $("selectAll").textContent = `Select all ${data.total}`;
   $("selectAll").disabled = $("selectPage").disabled = !data.total;
-  for (const button of document.querySelectorAll("[data-action], #dateForm button"))
+  for (const button of document.querySelectorAll("[data-action], #dateForm button, #tagForm button"))
     button.disabled = !count;
   $("place").disabled = !selected.size || everything;
   $("actions").hidden = !!placing;
@@ -444,6 +478,11 @@ const questions = {
   forget: n => `Forget whether the person is in all ${n} matching photos?`,
   attach: n => `Add all ${n} matching photos to ${pickedLife()}?`,
   detach: n => `Take all ${n} matching photos out of ${pickedLife()}?`,
+  tag: (n, change) => `Set the tag of all ${n} matching photos to ${change.tag}? ` +
+    "Tags they already have will be replaced.",
+  accepttag: n => `Use the suggested tags of all ${n} matching photos? Tags from folder ` +
+    "names, and photos that have a tag, are left alone.",
+  untag: n => `Remove the tag of all ${n} matching photos?`,
   clear: n => `Clear every decision on all ${n} matching photos?`,
   date: (n, change) => `Set the date of all ${n} matching photos to ${change.date}?` +
     replaced(),
@@ -594,6 +633,8 @@ $("life").addEventListener("change", event => filter({
   life: event.target.value, state: event.target.value ? "all" : "open" }));
 for (const name in only)
   $(name).addEventListener("click", () => filter({ [name]: "" }));
+$("tagged").addEventListener("change", event => filter({
+  tagged: event.target.value, state: event.target.value ? "all" : "open" }));
 $("person").addEventListener("change", event => filter({
   person: event.target.value, state: event.target.value ? "all" : "open" }));
 $("like").addEventListener("click", () => filter({ like: "" }));
@@ -621,6 +662,10 @@ $("dateForm").addEventListener("submit", event => {
   event.preventDefault();
   decide({ action: "date", date: $("date").value });
 });
+$("tagForm").addEventListener("submit", event => {
+  event.preventDefault();
+  decide({ action: "tag", tag: $("tagText").value });
+});
 for (const button of document.querySelectorAll("[data-action]"))
   button.addEventListener("click", () => decide({ action: button.dataset.action }));
 $("place").addEventListener("click", () => {
@@ -643,7 +688,7 @@ document.addEventListener("keydown", event => {
   mark();
 });
 // Going back in the browser can bring back old values the list doesn't use.
-for (const name of ["state", "sort", "camera", "person", "life", "q"]) $(name).value = query[name];
+for (const name of ["state", "sort", "camera", "person", "life", "tagged", "q"]) $(name).value = query[name];
 load();
 </script>
 </body>
