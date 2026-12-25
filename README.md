@@ -202,6 +202,9 @@ Photos whose date would help others most come first: those that share a confirme
 or a scene with photos that have no date. Set Order to "By date" to go through them in
 time instead.
 
+To decide a whole scan, event or folder at once, press its name on a card, then
+"Select all", and click the photos that don't belong to leave them out, on any page.
+
 "Select all" with "Use suggested date" approves only consistent dates: photos already
 decided and dates to check are left alone. Go through those page by page.
 
