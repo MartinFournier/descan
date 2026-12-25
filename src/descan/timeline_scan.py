@@ -31,6 +31,7 @@ DIGITIZED_TAGS = {"CreateDate", "DateTimeDigitized", "MediaCreateDate"}
 OPTIONS = ["-G1", "-a", "-time:all", "-Make", "-Model", "-Software"] + [
     "-ExposureTime",
     "-FNumber",
+    "-SerialNumber",
     "-ImageDataHash",
     "-GPSLatitude#",
     "-GPSLongitude#",
@@ -57,6 +58,7 @@ class PhotoFile:
     has_exposure: bool = False
     thumb_error: str | None = None
     observations: list[Observation] = field(default_factory=list)
+    device: str | None = None  # this very camera, not just its model
     was: str | None = None  # the picture its sidecar was written for, if another
 
 
@@ -156,6 +158,25 @@ def first_value(record: dict, *tags: str) -> str | None:
     return None
 
 
+def device_of(record: dict, camera: str | None) -> str | None:
+    """The camera by its serial number, or None if it can't be told from others."""
+    serials = {
+        key.partition(":")[0]: str(value).strip()
+        for key, value in record.items()
+        # exiftool gives 12E456 as a number, which others would share.
+        if key.partition(":")[2] == "SerialNumber" and isinstance(value, str | int)
+    }
+    if not camera or not serials:
+        return None
+    # The standard tag, else what the maker or an editor calls it.
+    serial = serials.get("ExifIFD") or serials[min(serials)]
+    kept = re.sub(r"[\W_]", "", serial).upper()
+    counted = kept in "01234567890" or kept in "9876543210"
+    if len(kept) < 4 or len(set(kept)) == 1 or counted or not re.search(r"\d", kept):
+        return None  # left blank, or filled in for every camera
+    return f"{camera} no. {serial}"
+
+
 def load_upright(source: Path) -> np.ndarray:
     """Decode to upright 8-bit BGR; raises when the image can't be decoded."""
     if source.suffix.lower() in HEIF_EXTENSIONS:
@@ -248,6 +269,7 @@ def read_batch(
             photo_id=identity,
             camera=model or make,
             software=first_value(record, "Software"),
+            device=device_of(record, model or make),
             has_exposure=first_value(record, "ExposureTime", "FNumber") is not None,
             observations=metadata_observations(record, "image"),
         )
@@ -298,7 +320,7 @@ def store(db: sqlite3.Connection, photo: PhotoFile) -> None:
     )
     db.execute("DELETE FROM file WHERE path = ?", (path,))
     db.execute(
-        "INSERT INTO file VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO file VALUES (?, ?, ?, ?, ?, ?, ?)",
         (
             path,
             photo.photo_id,
@@ -306,6 +328,7 @@ def store(db: sqlite3.Connection, photo: PhotoFile) -> None:
             photo.camera,
             photo.software,
             photo.has_exposure,
+            photo.device,
         ),
     )
     if photo.was:

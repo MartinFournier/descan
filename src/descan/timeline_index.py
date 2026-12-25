@@ -16,7 +16,7 @@ from pathlib import Path
 from descan.dates import parse_date
 
 INDEX_NAME = "index.sqlite"
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 # Photos are keyed by a hash of their pixels' encoded data, so renames and
 # metadata edits keep their identity. Observations are what files say and are
@@ -193,6 +193,12 @@ CREATE TABLE link_scan (
     upto INTEGER NOT NULL
 );
 """
+# The camera's model and serial number, NULL when it wrote none: a model alone doesn't
+# say which camera it was. Files are read again for it.
+DEVICES = """
+ALTER TABLE file ADD COLUMN device TEXT;
+UPDATE file SET stamp = '';
+"""
 # From version N to N + 1.
 UPGRADES = {
     0: SCHEMA,
@@ -207,6 +213,7 @@ UPGRADES = {
     9: AGES,
     10: TAGS,
     11: CANDIDATES,
+    12: DEVICES,
 }
 
 

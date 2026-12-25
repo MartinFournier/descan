@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -49,6 +50,7 @@ class Photo:
     id: str
     paths: list[Path]
     camera: str | None = None
+    device: str | None = None  # which one of that model, if it says
     software: str | None = None
     has_exposure: bool = False
     evidence: list[Evidence] = field(default_factory=list)
@@ -76,13 +78,18 @@ def load_photos(db: sqlite3.Connection) -> list[Photo]:
     """Photos in path order; exact copies share one entry and its evidence."""
     photos: dict[str, Photo] = {}
     owner: dict[str, Photo] = {}
+    devices: dict[str, set[str]] = defaultdict(set)
     for row in db.execute("SELECT * FROM file ORDER BY path"):
         photo = photos.setdefault(row["photo_id"], Photo(row["photo_id"], []))
         photo.paths.append(Path(row["path"]))
         photo.camera = photo.camera or row["camera"]
         photo.software = photo.software or row["software"]
         photo.has_exposure = photo.has_exposure or bool(row["has_exposure"])
+        if row["device"]:
+            devices[photo.id].add(row["device"])
         owner[row["path"]] = photo
+    for photo_id, found in devices.items():
+        photos[photo_id].device = found.pop() if len(found) == 1 else None
     for row in db.execute("SELECT * FROM observation ORDER BY path, source, tag"):
         item = Evidence(*(row[key] for key in ("source", "tag", "kind", "raw", "date")))
         # A copy repeating the same value is the same claim, not a second vote.
@@ -90,14 +97,14 @@ def load_photos(db: sqlite3.Connection) -> list[Photo]:
             owner[row["path"]].evidence.append(item)
     known = known_scans(db)
     for row in db.execute("SELECT photo_id, scan, scan_date FROM link ORDER BY scan"):
-        if not (found := photos.get(row["photo_id"])):
+        if not (crop := photos.get(row["photo_id"])):
             continue
-        if known.get(found.id) == row["scan"]:
-            found.scan, found.scan_date = Path(row["scan"]), row["scan_date"]
+        if known.get(crop.id) == row["scan"]:
+            crop.scan, crop.scan_date = Path(row["scan"]), row["scan_date"]
             continue
-        found.maybe_scans.append(Path(row["scan"]))
+        crop.maybe_scans.append(Path(row["scan"]))
         if row["scan_date"]:
-            found.maybe_scan_dates.append(row["scan_date"])
+            crop.maybe_scan_dates.append(row["scan_date"])
     for row in db.execute("SELECT * FROM stamp WHERE text IS NOT NULL"):
         if row["photo_id"] in photos:
             photos[row["photo_id"]].stamp = row["text"]
