@@ -11,7 +11,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 INDEX_NAME = "index.sqlite"
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 # Photos are keyed by a hash of their pixels' encoded data, so renames and
 # metadata edits keep their identity. Observations are what files say and are
@@ -66,7 +66,17 @@ CREATE TABLE link (
     turns INTEGER NOT NULL
 );
 """
-UPGRADES = {0: SCHEMA, 1: DECISIONS, 2: LINKS}  # from version N to N + 1
+# What was read off the print. A row without text means nothing was found.
+STAMPS = """
+CREATE TABLE stamp (
+    photo_id TEXT PRIMARY KEY,
+    reader INTEGER NOT NULL,
+    text TEXT,
+    score REAL,
+    dates TEXT NOT NULL
+);
+"""
+UPGRADES = {0: SCHEMA, 1: DECISIONS, 2: LINKS, 3: STAMPS}  # from version N to N + 1
 
 
 def data_directory() -> Path:
@@ -141,6 +151,17 @@ def review_session(directory: Path) -> Iterator[None]:
         yield
     finally:
         lock.close()
+
+
+def first_present(copies: list[Path]) -> Path:
+    """A copy that is still there; else the first, whose absence is reported."""
+    return next((path for path in copies if path.exists()), copies[0])
+
+
+def stamp_path(directory: Path, photo_id: str) -> Path:
+    """Picture of the printed date, so its reading can be checked."""
+    name = photo_id.replace(":", "-")
+    return directory / "stamps" / name[-2:] / f"{name}.jpg"
 
 
 def open_index(
