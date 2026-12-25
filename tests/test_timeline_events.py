@@ -131,7 +131,8 @@ def test_event_dates_narrow_widen_or_conflict(dates, suggested):
 
 
 def trusted(group, day, *options):
-    return Assessment(group, day, [], list(options), trusted=True)
+    own = [day] if day else list(options)
+    return Assessment(group, day, [], list(options), trusted=True, own=own)
 
 
 def offered(own, *dates):
@@ -183,6 +184,21 @@ def test_event_and_a_corrected_clock():
     doubt = offered(clock, "2008-05-10")
     assert (doubt.group, doubt.suggested) == ("check", None)
     assert doubt.options == ["2008-05-10", "2009-05-10"]
+
+
+def test_the_photos_own_date_beats_a_clock_correction_the_event_rules_out():
+    clock = Assessment("clock", "2009-05-10", [], trusted=True, own=["2008-05-10"])
+    found = offered(clock, "2008-05-11")
+    assert (found.group, found.suggested) == ("check", "2008-05-10")
+
+
+def test_a_folder_name_does_not_blur_the_reading_an_event_settles():
+    stamp = trusted("stamp", None, "1994-03-04", "1994-04-03")
+    named = with_guess(stamp, Assessment("name", None, [], ["1994-XX-XX"]))
+    assert offered(named, "1994-04-03").suggested == "1994-04-03"
+    wrong = with_guess(stamp, Assessment("name", None, [], ["2004-XX-XX"]))
+    assert offered(wrong, "2004").conflict is False
+    assert offered(wrong, "2004").suggested is None
 
 
 def test_event_dates_photos_left_for_later():

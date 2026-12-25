@@ -125,7 +125,7 @@ once with `--moved-from OLD` to keep its index and decisions.
 
 The report sorts photos into camera dates, dates found only in a sidecar,
 dates printed on the photo, dates to check (conflicts, scanner dates, reset clocks),
-and undated.
+photos dated only by a name, and undated.
 
 `link` finds crops in the original scans by exact pixels, even if renamed, trimmed
 or rotated (not if edited or saved as JPEG). Review can then show one scan at a
@@ -143,7 +143,6 @@ Photos that only look like the same place are never put in one event for you, an
 near-identical ones can still be from different days: check before you approve. Its
 88 MB model also comes from `descan-fetch-models`; photos never leave your machine.
 
-
 `faces` helps follow one person. In review, View a photo and click their face, then
 set Person to "Might be them" and confirm or reject the proposals, best first. Each
 confirmed face improves the next ones. A child is rarely matched to the adult
@@ -153,6 +152,14 @@ rough guess, only useful for ages near those you dated: with only childhood phot
 dated, adult ones get childhood years. It is never suggested or applied in bulk. Its
 39 MB model also comes from `descan-fetch-models`. Face data stays in the index
 directory; delete that directory to remove it.
+
+Names such as `Noël 1994`, `été 89`, `28 août 1994` or `1993-96`, in French or English,
+are offered as dates too: from the file, else its folders, else the scan it was cut
+from. A folder can add the year (`1994/Noël/beach.jpg`). Names are often wrong, so they
+are never suggested, approved in bulk or used to date other photos, and one that
+disagrees doesn't stop bulk approval of a good camera date. This includes a full date
+found only in the filename. Seasons are northern, and the name of the photo folder
+itself is ignored.
 
 If a camera's clock was wrong, date one of the first and one of the last photos it
 affected. When both are off by the same amount, "Camera clock corrections" offers the
