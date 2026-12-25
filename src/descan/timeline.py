@@ -230,13 +230,17 @@ def run_link(directory: Path, scans: Path) -> int:
     try:
         counts = link(db, scans)
     except KeyboardInterrupt:
-        logging.warning("Interrupted; links found so far are kept.")
+        logging.warning(
+            "Interrupted; run the same command again to resume. Until it is done, "
+            "no photo's scan counts as known."
+        )
         return 130
     finally:
         db.close()
     logging.info(
         "%(linked)d crop(s) newly linked across %(scans)d scan(s), %(total)d in all; "
-        "%(missing)d photo(s) without camera settings not found in any scan",
+        "%(missing)d photo(s) without camera settings not found in any scan, "
+        "%(unclear)d found in several, so their scan isn't known",
         counts,
     )
     return 0

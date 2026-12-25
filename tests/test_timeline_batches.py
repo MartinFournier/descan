@@ -25,7 +25,7 @@ def build(tmp_path):
                 photo.observations = [Observation("image", tag, "capture", day, day)]
             store(db, photo)
             db.execute(
-                "INSERT INTO link VALUES (?, ?, NULL, 0, 0, ?, ?, 0)",
+                "INSERT INTO link VALUES (?, ?, NULL, 0, 0, ?, ?, 0, NULL)",
                 (name, f"/scans/scan{scan}.png", width, height),
             )
         db.commit()

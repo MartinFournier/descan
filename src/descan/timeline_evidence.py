@@ -11,6 +11,7 @@ from pathlib import Path
 
 from descan.dates import DateRange, parse_date
 from descan.stamps import year_is_sure
+from descan.timeline_index import known_scans
 
 # Review groups, most trustworthy first.
 GROUPS = {
@@ -51,8 +52,11 @@ class Photo:
     software: str | None = None
     has_exposure: bool = False
     evidence: list[Evidence] = field(default_factory=list)
-    scan: Path | None = None  # the scan it was cut from
+    scan: Path | None = None  # the scan it was cut from, if that is certain
     scan_date: str | None = None
+    # Otherwise the scans it fits. Their dates may warn, but must settle nothing.
+    maybe_scans: list[Path] = field(default_factory=list)
+    maybe_scan_dates: list[str] = field(default_factory=list)
     stamp: str | None = None  # date text read off the print
     stamp_dates: list[str] = field(default_factory=list)  # what it could mean
 
@@ -84,10 +88,16 @@ def load_photos(db: sqlite3.Connection) -> list[Photo]:
         # A copy repeating the same value is the same claim, not a second vote.
         if item not in owner[row["path"]].evidence:
             owner[row["path"]].evidence.append(item)
-    for row in db.execute("SELECT photo_id, scan, scan_date FROM link"):
-        if row["photo_id"] in photos:
-            photos[row["photo_id"]].scan = Path(row["scan"])
-            photos[row["photo_id"]].scan_date = row["scan_date"]
+    known = known_scans(db)
+    for row in db.execute("SELECT photo_id, scan, scan_date FROM link ORDER BY scan"):
+        if not (found := photos.get(row["photo_id"])):
+            continue
+        if known.get(found.id) == row["scan"]:
+            found.scan, found.scan_date = Path(row["scan"]), row["scan_date"]
+            continue
+        found.maybe_scans.append(Path(row["scan"]))
+        if row["scan_date"]:
+            found.maybe_scan_dates.append(row["scan_date"])
     for row in db.execute("SELECT * FROM stamp WHERE text IS NOT NULL"):
         if row["photo_id"] in photos:
             photos[row["photo_id"]].stamp = row["text"]
@@ -146,11 +156,24 @@ def with_guess(known: Assessment, guess: Assessment) -> Assessment:
     )
 
 
+def _scan_doubt(photo: Photo, day: str | None) -> list[str]:
+    if day not in photo.maybe_scan_dates:
+        return []
+    count = len(photo.maybe_scans)
+    return [f"May be a scan date: that of one of {count} scan(s) this may be cut from"]
+
+
 def assess(photo: Photo, today: date) -> Assessment:
     """Weigh the metadata, then what is printed on the photo, if anything."""
     metadata = _assess_metadata(photo, today)
+    doubt = _scan_doubt(photo, metadata.suggested)
     if not photo.stamp_dates:
-        return metadata
+        if not (doubt and metadata.trusted):
+            return metadata
+        # For the reviewer: neither good enough to approve in bulk, nor known bad.
+        return Assessment(
+            "check", metadata.suggested, [*metadata.reasons, *doubt], trusted=True
+        )
 
     def agree(days: list[str], items: list[Evidence]) -> list[str]:
         spans = [parse_date(day) for day in days]
@@ -162,15 +185,21 @@ def assess(photo: Photo, today: date) -> Assessment:
         ]
 
     claims = [e for e in photo.evidence if e.kind in CLAIMS and _is_date(e)]
-    agreeing = agree(photo.stamp_dates, claims)
+    fitting = agree(photo.stamp_dates, claims)
+    # A date that may be a scan's can't tell which reading is right.
+    agreeing = agree(
+        photo.stamp_dates, [e for e in claims if not _scan_doubt(photo, e.date)]
+    )
     printed = f"Printed on the photo: {photo.stamp}"
     if metadata.trusted:
-        if agreeing:
+        one = len(photo.stamp_dates) == 1 and year_is_sure(photo.stamp or "")
+        if agreeing or (fitting and one):
             return metadata
+        differs = "check the reading" if fitting else "which differs"
         return Assessment(
             "check",
             metadata.suggested,
-            [*metadata.reasons, f"{printed}, which differs"],
+            [*metadata.reasons, f"{printed}, {differs}", *doubt],
             photo.stamp_dates,
             trusted=True,
             own=[*metadata.own, *photo.stamp_dates],
