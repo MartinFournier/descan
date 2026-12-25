@@ -6,7 +6,7 @@ import json
 import os
 import sqlite3
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import astuple, dataclass
 from datetime import date
 from pathlib import Path
 
@@ -23,12 +23,15 @@ class Decision:
     ``status`` None means no decision on the date. ``after`` places the photo
     right after another one, whatever either date is. ``basis`` names the guess an
     approved date came from: such a date must not become proof for the next guess.
+    ``event`` is shared by photos confirmed to belong together; it only helps to date
+    them and isn't exported.
     """
 
     status: str | None = None
     date: str | None = None
     after: str | None = None
     basis: str | None = None
+    event: str | None = None
 
     @property
     def decided(self) -> bool:
@@ -44,7 +47,11 @@ class Decision:
 def load_decisions(db: sqlite3.Connection) -> dict[str, Decision]:
     return {
         row["photo_id"]: Decision(
-            row["status"], row["date"], row["after_id"], row["basis"]
+            row["status"],
+            row["date"],
+            row["after_id"],
+            row["basis"],
+            row["event_id"],
         )
         for row in db.execute("SELECT * FROM decision ORDER BY photo_id")
     }
@@ -57,14 +64,8 @@ def save_decisions(db: sqlite3.Connection, changes: Mapping[str, Decision]) -> N
             db.execute("DELETE FROM decision WHERE photo_id = ?", (photo_id,))
             if decision != Decision():
                 db.execute(
-                    "INSERT INTO decision VALUES (?, ?, ?, ?, ?)",
-                    (
-                        photo_id,
-                        decision.status,
-                        decision.date,
-                        decision.after,
-                        decision.basis,
-                    ),
+                    "INSERT INTO decision VALUES (?, ?, ?, ?, ?, ?)",
+                    (photo_id, *astuple(decision)),
                 )
 
 

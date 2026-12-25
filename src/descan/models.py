@@ -49,9 +49,19 @@ TEXT_READER = Model(
     21,
 )
 
+# Apache 2.0. The smaller quantized version needs OpenCV 5.1.
+SCENES = Model(
+    "dinov2-small.onnx",
+    "https://huggingface.co/Xenova/dinov2-small/resolve/"
+    "c2bb04a51fab207c420665f1946016107bffc701/onnx/model.onnx",
+    "83141175ec78b4ff9a2bb58a4c7c264ba0054d1c2e122e5a8114b79a8d4179ea",
+    88,
+)
+
 # What each `descan-timeline` command needs.
 MODELS = {
     "stamps": (TEXT_DETECTOR, TEXT_READER),
+    "events": (SCENES,),
 }
 
 

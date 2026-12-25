@@ -26,6 +26,14 @@ class DateRange(NamedTuple):
     def overlaps(self, other: DateRange) -> bool:
         return self.earliest <= other.latest and other.earliest <= self.latest
 
+    def common(self, other: DateRange) -> DateRange | None:
+        """The days in both."""
+        if not self.overlaps(other):
+            return None
+        return DateRange(
+            max(self.earliest, other.earliest), min(self.latest, other.latest)
+        )
+
 
 def parse_date(text: str) -> DateRange | None:
     """

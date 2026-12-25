@@ -5,6 +5,7 @@ Work out when each photo in a collection was taken.
     descan-timeline scan ~/Photos      # index dates and thumbnails
     descan-timeline link ~/Photos ~/Scans  # find each crop's scan (optional)
     descan-timeline stamps ~/Photos    # read dates printed on the photos
+    descan-timeline events ~/Photos    # find photos of the same scene
     descan-timeline report ~/Photos    # contact sheets of what was found
 
 Then ``review`` to decide dates in a browser and ``export`` to save them as a plan.
@@ -79,6 +80,12 @@ def parse_arguments() -> argparse.Namespace:
         "--all",
         action="store_true",
         help="Also read photos that already have a consistent camera date.",
+    )
+
+    commands.add_parser(
+        "events",
+        parents=[common],
+        help="Find photos of the same scene, to date them together.",
     )
 
     report = commands.add_parser(
@@ -195,6 +202,27 @@ def run_stamps(directory: Path, everything: bool) -> int:
     return 0
 
 
+def run_events(directory: Path) -> int:
+    from descan.models import require
+    from descan.timeline_events import find_events
+
+    (model,) = require("events")
+    db = open_index(directory)
+    try:
+        counts = find_events(db, directory, model)
+    except KeyboardInterrupt:
+        logging.warning("Interrupted; run the same command again to resume.")
+        return 130
+    finally:
+        db.close()
+    logging.info(
+        "%(described)d new photo(s), %(pairs)d pair(s) compared. In all, %(scenes)d "
+        "pair(s) show the same scene, %(copies)d of them almost the same picture.",
+        counts,
+    )
+    return 0
+
+
 def run_report(directory: Path, open_browser: bool) -> int:
     from descan.timeline_report import write_report
 
@@ -270,6 +298,8 @@ def main() -> int:
             return run_link(directory, args.scans.expanduser().resolve())
         if args.command == "stamps":
             return run_stamps(directory, args.all)
+        if args.command == "events":
+            return run_events(directory)
         if args.command == "report":
             return run_report(directory, args.open)
         if args.command == "review":

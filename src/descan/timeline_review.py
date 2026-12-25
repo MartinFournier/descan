@@ -20,14 +20,27 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 
 from descan.dates import format_range, is_plausible, parse_date
 from descan.timeline_clock import clock_corrections
-from descan.timeline_evidence import GROUPS, assess, load_photos, with_guess
+from descan.timeline_events import (
+    event_dates,
+    load_features,
+    load_matches,
+    scene_dates,
+)
+from descan.timeline_evidence import (
+    GROUPS,
+    GUESSES,
+    Assessment,
+    assess,
+    load_photos,
+    with_guess,
+)
 from descan.timeline_index import stamp_path, thumbnail_path
 from descan.timeline_plan import Decision, find_cycle, load_decisions, save_decisions
 from descan.timeline_scan import is_unchanged, render_thumbnail
 
 PAGE_SIZE = 100
 LARGE_SIZE = 1800
-GUESSES = ("clock",)  # groups whose dates come from other photos' decisions
+SIMILAR = 40
 # Dates that may be approved without being looked at, once they agree.
 BULK_GROUPS = ("camera", "sidecar")
 MAX_BODY = 8_000_000  # every id of a very large collection
@@ -61,7 +74,6 @@ class Review:
         self.photos = {photo.id: photo for photo, _ in judged}
         self.evidence = {photo.id: result for photo, result in judged}
         self.stamps = dict(db.execute("SELECT path, stamp FROM file"))
-        self._reassess()
         self.names = {
             photo.id: (
                 path.relative_to(root) if path.is_relative_to(root) else path
@@ -69,13 +81,23 @@ class Review:
             for photo in self.photos.values()
             for path in photo.paths[:1]
         }
+        self.matches = load_matches(db)
+        self.feature_ids, self.features = load_features(db)
+        self.comparable = set(self.feature_ids)
+        self._reassess()
 
     def _reassess(self) -> None:
         """Add suggestions that follow from the decisions made so far."""
         self.assessments = dict(self.evidence)
-        clock = clock_corrections(self.photos, self.decisions, self.today)
-        for key, guess in clock.items():
-            self.assessments[key] = with_guess(self.assessments[key], guess)
+
+        def add(guesses: Mapping[str, Assessment]) -> None:
+            for key, guess in guesses.items():
+                self.assessments[key] = with_guess(self.assessments[key], guess)
+
+        # In this order: a confirmed event says more than a scene that matches.
+        add(scene_dates(self.assessments, self.decisions, self.matches, self.names))
+        add(clock_corrections(self.photos, self.decisions, self.today))
+        add(event_dates(self.assessments, self.decisions))
 
     def _state(self, photo_id: str) -> str:
         decision = self.decisions.get(photo_id, Decision())
@@ -93,7 +115,26 @@ class Review:
                 return render_thumbnail(path, LARGE_SIZE)
         raise FileNotFoundError(photo_id)
 
+    def similar(self, photo_id: str) -> list[str]:
+        """The photo, its event, its scene, then others that look like it."""
+        event = self.decisions.get(photo_id, Decision()).event
+        members = [
+            key
+            for key, decision in self.decisions.items()
+            if event and decision.event == event
+        ]
+        scene = self.matches.get(photo_id, {})
+        found = [photo_id, *members]
+        found += sorted(scene, key=lambda key: -scene[key].points)
+        if photo_id in self.feature_ids:
+            likeness = self.features @ self.features[self.feature_ids.index(photo_id)]
+            order = likeness.argsort()[::-1][:SIMILAR]
+            found += [self.feature_ids[index] for index in order]
+        return [key for key in dict.fromkeys(found) if key in self.photos]
+
     def matching(self, query: Mapping[str, str]) -> list[str]:
+        if query.get("like") in self.photos:
+            return self.similar(query["like"])
         group, state = query.get("group", ""), query.get("state", "open")
         camera, text = query.get("camera", ""), _folded(query.get("q", ""))
         scan = query.get("scan", "")
@@ -128,11 +169,14 @@ class Review:
             "scanName": photo.scan.name if photo.scan else None,
             "suggested": result.suggested,
             "reasons": result.reasons,
-            "options": result.options if len(result.options) > 1 else [],
+            "options": ([] if result.options == [result.suggested] else result.options),
             "stamp": photo.stamp,
             "status": decision.status,
             "date": decision.date,
             "after": self.names.get(decision.after or "", decision.after),
+            "event": decision.event,
+            "scene": len(self.matches.get(photo_id, {})),
+            "comparable": photo_id in self.comparable,
             "thumb": thumbnail_path(self.directory, photo_id).exists(),
             "evidence": [
                 f"{e.source} {e.tag}: {e.raw}"
@@ -200,9 +244,9 @@ class Review:
     def _basis(self, photo_id: str, text: str) -> str | None:
         """The guess a date on offer comes from; None if the photo itself says it."""
         shown, own = self.assessments[photo_id], self.evidence[photo_id]
-        if shown.group not in GUESSES or text in (own.suggested, *own.options):
+        if text in (own.suggested, *own.options):
             return None
-        return shown.group
+        return shown.group if shown.group in GUESSES else "event"
 
     def _accept(
         self, current: Mapping[str, Decision], shown: Mapping[str, str] | None
@@ -224,7 +268,11 @@ class Review:
             if shown is not None and (
                 result.group not in BULK_GROUPS
                 or old.after
-                or (old.status == "deferred" and shown.get("state") != "deferred")
+                or (
+                    old.status == "deferred"
+                    # "Similar to" shows photos of every state.
+                    and (shown.get("like") or shown.get("state") != "deferred")
+                )
             ):
                 continue
             if is_plausible(span, self.today):
@@ -267,6 +315,17 @@ class Review:
                 key: replace(old, status=action, date=None, basis=None)
                 for key, old in current.items()
             }
+        if action == "event":
+            if len(ids) < 2:
+                raise ReviewError("Select at least two photos of the event.")
+            # Joining photos that already have an event extends it.
+            known = {old.event for old in current.values() if old.event}
+            if len(known) > 1:
+                raise ReviewError("These belong to different events. Split one first.")
+            event = known.pop() if known else secrets.token_hex(8)
+            return {key: replace(old, event=event) for key, old in current.items()}
+        if action == "split":
+            return {key: replace(old, event=None) for key, old in current.items()}
         if action == "clear":
             return dict.fromkeys(ids, Decision())
         if action == "place":
