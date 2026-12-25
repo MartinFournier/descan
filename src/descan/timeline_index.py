@@ -11,7 +11,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 INDEX_NAME = "index.sqlite"
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 # Photos are keyed by a hash of their pixels' encoded data, so renames and
 # metadata edits keep their identity. Observations are what files say and are
@@ -95,8 +95,32 @@ CREATE TABLE pair (
 );
 ALTER TABLE decision ADD COLUMN event_id TEXT;
 """
+# Faces are numbered within a photo. ``person_face`` is the number a reviewer
+# confirmed as the person being followed, or -1 when they aren't in the photo.
+FACES = """
+CREATE TABLE face (
+    photo_id TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    vector BLOB NOT NULL,
+    picture BLOB NOT NULL,
+    PRIMARY KEY (photo_id, number)
+);
+CREATE TABLE face_reading (
+    photo_id TEXT PRIMARY KEY,
+    reader INTEGER NOT NULL
+);
+ALTER TABLE decision ADD COLUMN person_face INTEGER;
+"""
 # From version N to N + 1.
-UPGRADES = {0: SCHEMA, 1: DECISIONS, 2: LINKS, 3: STAMPS, 4: BASIS, 5: EVENTS}
+UPGRADES = {
+    0: SCHEMA,
+    1: DECISIONS,
+    2: LINKS,
+    3: STAMPS,
+    4: BASIS,
+    5: EVENTS,
+    6: FACES,
+}
 
 
 def data_directory() -> Path:

@@ -16,6 +16,7 @@ project follows [Semantic Versioning](https://semver.org/).
 - `descan-timeline stamps`: read dates printed on photos (OCR).
 - `descan-fetch-models`: download the models that are too large to ship.
 - `descan-timeline events`: find photos of the same scene and date them together.
+- `descan-timeline faces`: follow one person and narrow undated photos to a few years.
 - `descan-timeline review` and `export`: decide dates, ranges and placements in a
   local browser page and save them as a plan file.
 - `descan-timeline review`: suggests corrections for cameras with a wrong clock.

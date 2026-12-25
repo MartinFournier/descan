@@ -107,9 +107,10 @@ time (not checked on Windows).
 ```bash
 descan-timeline scan ~/Photos        # index dates and thumbnails; re-run to update
 descan-timeline link ~/Photos ~/Scans    # optional: find each crop's scan
-descan-fetch-models                      # once, before stamps or events
+descan-fetch-models                      # once, before stamps, events or faces
 descan-timeline stamps ~/Photos          # optional: read dates printed on photos
 descan-timeline events ~/Photos          # optional: match photos of one scene
+descan-timeline faces ~/Photos           # optional: follow one person
 descan-timeline report ~/Photos --open   # contact sheets
 descan-timeline review ~/Photos          # decide dates in a browser
 descan-timeline export ~/Photos          # save decisions as plan.json
@@ -141,6 +142,17 @@ together and press "Same event". Undated photos are then offered the event's dat
 Photos that only look like the same place are never put in one event for you, and
 near-identical ones can still be from different days: check before you approve. Its
 88 MB model also comes from `descan-fetch-models`; photos never leave your machine.
+
+
+`faces` helps follow one person. In review, View a photo and click their face, then
+set Person to "Might be them" and confirm or reject the proposals, best first. Each
+confirmed face improves the next ones. A child is rarely matched to the adult
+directly, so confirm photos from ages in between. Once you have dated 8 of their
+photos, undated ones are offered a range of years around the most alike. That is a
+rough guess, only useful for ages near those you dated: with only childhood photos
+dated, adult ones get childhood years. It is never suggested or applied in bulk. Its
+39 MB model also comes from `descan-fetch-models`. Face data stays in the index
+directory; delete that directory to remove it.
 
 If a camera's clock was wrong, date one of the first and one of the last photos it
 affected. When both are off by the same amount, "Camera clock corrections" offers the
@@ -188,7 +200,8 @@ MIT licensed, copyright Shiqi Yu (full text in
 [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR), converted by
 [RapidOCR](https://github.com/RapidAI/RapidOCR), Apache 2.0 licensed.
 `events` downloads [DINOv2](https://github.com/facebookresearch/dinov2) small
-([ONNX version](https://huggingface.co/Xenova/dinov2-small)), Apache 2.0.
+([ONNX version](https://huggingface.co/Xenova/dinov2-small)), Apache 2.0. `faces`
+downloads [SFace](https://huggingface.co/opencv/face_recognition_sface), Apache 2.0.
 
 ## Use at your own risk
 
