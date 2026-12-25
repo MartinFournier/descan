@@ -162,7 +162,7 @@ directly, so confirm photos from ages in between. Once you have dated 8 of their
 photos, undated ones are offered a range of years around the most alike. That is a
 rough guess, only useful for ages near those you dated: with only childhood photos
 dated, adult ones get childhood years. It is never suggested or applied in bulk. Its
-39 MB model also comes from `descan-fetch-models`. Face data stays in the index
+models (56 MB) also come from `descan-fetch-models`. Face data stays in the index
 directory; delete that directory to remove it, along with your decisions and the
 sidecars `write` saved.
 
@@ -181,9 +181,14 @@ becomes `1990/1994`, a reading of `3 4 '94` that doesn't fit drops out, and a da
 contradicts it is flagged. A photo can be in several. Spans over 15 years only rule
 dates out. If one person is marked as the one `faces` follows, their life limits every
 photo you confirmed them in; to follow someone else, first press "Forget face" on those
-photos. Photos are offered a life event when another photo of
-their event or scan is in it, when they were taken within 1 km of it, or when their
-date fits a dated one with coordinates. That is only an offer.
+photos. With their birth, undated ones are also offered the years they looked that old.
+That held the real age for 91% of faces, but on the same test photos it was tuned on, so
+expect less. It spans about 10 years for children and often 30 for adults, and is weakest
+for teenagers. Nobody else's age is estimated.
+
+Photos are offered a life event when another photo of their event or scan is in it, when
+they were taken within 1 km of it, or when their date fits a dated one with coordinates.
+That is only an offer.
 
 `scan` reads GPS positions already in photos and sidecars; run it again on an older
 index. No map service is used. Places stay in the index unless you use
@@ -262,6 +267,10 @@ Detection is classical CV tuned for light prints on a light lid. Tuning and the
 full engineering rationale live in [AGENTS.md](AGENTS.md).
 
 ## Credits
+
+Ages come from [face-lens](https://huggingface.co/snakajima/face-lens) by snakajima
+(CC BY 4.0), trained on [FairFace](https://github.com/joojs/fairface) (CC BY 4.0).
+`descan-fetch-models` downloads it unchanged.
 
 Face detection uses the YuNet model
 (`src/descan/assets/face_detection_yunet_2023mar.onnx`) from

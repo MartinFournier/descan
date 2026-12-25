@@ -67,11 +67,20 @@ FACES = Model(
     39,
 )
 
+# CC BY 4.0, "face-lens" by snakajima, trained on FairFace. Only its age is used.
+AGES = Model(
+    "face-lens_student.onnx",
+    "https://huggingface.co/snakajima/face-lens/resolve/"
+    "d8e2c4cafb5e14a258202d8f5176973d25a244df/student.onnx",
+    "2c7405e280a9281c1bd0721f929a14b6da47d24b6cb1193aaf2bd4799d2640da",
+    17,
+)
+
 # What each `descan-timeline` command needs.
 MODELS = {
     "stamps": (TEXT_DETECTOR, TEXT_READER),
     "events": (SCENES,),
-    "faces": (FACES,),
+    "faces": (FACES, AGES),  # ages are read during review
 }
 
 

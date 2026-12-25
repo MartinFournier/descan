@@ -19,6 +19,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 from descan.dates import format_range, is_plausible, parse_date
+from descan.timeline_ages import age_dates, find_birth, read_ages
 from descan.timeline_batches import batch_dates, load_batches
 from descan.timeline_clock import clock_corrections
 from descan.timeline_events import (
@@ -151,6 +152,7 @@ class Review:
         # In this order: a name says least, a confirmed event most.
         add(self.named)
         add(batch_dates(self.batches, self.assessments, self.decisions))
+        add(self._by_age())
         add(face_suggestions(self.assessments, self.decisions, self.faces, self.today))
         add(scene_dates(self.assessments, self.decisions, self.matches, self.names))
         add(clock_corrections(self.photos, self.decisions, self.today))
@@ -158,6 +160,18 @@ class Review:
         self._add_limits()
         self.helped = count_helped(self.assessments, self.decisions, self.matches)
         self.proposed = propose(self.faces, self.decisions)
+
+    def _by_age(self) -> dict[str, Assessment]:
+        person = next((x for x in self.lives.values() if x.followed), None)
+        if not person or not find_birth(person):
+            return {}
+        chosen = {
+            key: decision.person
+            for key, decision in self.decisions.items()
+            if decision.person not in (None, ABSENT) and not decision.decided
+        }
+        ages = read_ages(self.db, chosen)
+        return age_dates(person, ages, self.assessments, self.decisions, self.today)
 
     def _lives_of(self, photo_id: str) -> list[Life]:
         decision = self.decisions.get(photo_id, Decision())
