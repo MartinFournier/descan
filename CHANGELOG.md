@@ -30,6 +30,8 @@ project follows [Semantic Versioning](https://semver.org/).
 - `descan-timeline write`: save approved dates, and places if asked, in `.xmp`
   sidecars. Lists them first, and can be undone.
 - `descan-timeline review`: offers dates between same-size prints scanned together.
+- `descan-timeline review`: offers years from the apparent age of the person you follow,
+  once their birth is known. `descan-fetch-models faces` has one more model to download.
 - `descan-rename --timeline PLAN`: use the plan's dates and placements.
 
 ### Changed

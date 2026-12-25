@@ -283,7 +283,7 @@ def run_faces(directory: Path) -> int:
     from descan.models import require
     from descan.timeline_faces import read_faces
 
-    (model,) = require("faces")
+    model = require("faces")[0]
     db = open_index(directory)
     try:
         with review_session(directory):  # it may renumber confirmed faces
