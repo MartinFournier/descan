@@ -5,8 +5,8 @@ History and rejected approaches live in [docs/findings.md](docs/findings.md).
 
 ## Before pushing
 
-Run `./scripts/gate.sh` (ruff format check + lint); it must pass. Skip only for
-docs-only changes (`*.md`). CI runs the same two checks.
+Run `./scripts/gate.sh` (ruff format check + lint, mypy); it must pass. Skip only for
+docs-only changes (`*.md`). CI runs the same checks, and the tests.
 
 ## Conventions
 
