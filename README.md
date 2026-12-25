@@ -108,6 +108,7 @@ time (not checked on Windows).
 descan-fetch-models                                 # once
 descan-timeline build ~/Photos --scans ~/Scans      # everything, then review
 descan-timeline export ~/Photos                     # save decisions as plan.json
+descan-timeline write ~/Photos                      # or list dates to put in sidecars
 ```
 
 `build` can take a long time at first. Stop it whenever you like: the same command
@@ -128,8 +129,8 @@ descan-timeline review ~/Photos          # decide dates in a browser
 `report` isn't part of `build`.
 
 Collects every date each photo and its sidecar carry, keeping conflicting values
-apart. Read-only: photos and sidecars are never modified, and nothing leaves your
-machine. The index lives in `~/.local/share/descan/` (or `--index DIR`). Photos are
+apart. Photos are never modified, nothing leaves your machine, and only
+`write --apply` changes sidecars. The index lives in `~/.local/share/descan/` (or `--index DIR`). Photos are
 recognised by their image data, so renaming or editing metadata is fine.
 Interrupted scans resume. Needs `exiftool`. If you move the photo folder, run `scan`
 once with `--moved-from OLD` to keep its index and decisions.
@@ -162,7 +163,8 @@ photos, undated ones are offered a range of years around the most alike. That is
 rough guess, only useful for ages near those you dated: with only childhood photos
 dated, adult ones get childhood years. It is never suggested or applied in bulk. Its
 39 MB model also comes from `descan-fetch-models`. Face data stays in the index
-directory; delete that directory to remove it.
+directory; delete that directory to remove it, along with your decisions and the
+sidecars `write` saved.
 
 Names such as `Noël 1994`, `été 89`, `28 août 1994` or `1993-96`, in French or English,
 are offered as dates too: from the file, else its folders, else the scan it was cut
@@ -184,8 +186,8 @@ their event or scan is in it, when they were taken within 1 km of it, or when th
 date fits a dated one with coordinates. That is only an offer.
 
 `scan` reads GPS positions already in photos and sidecars; run it again on an older
-index. No map service is used. Places stay in the index: they aren't exported or
-written to photos. The report lists each photo's coordinates, so mind who you send it to.
+index. No map service is used. Places stay in the index unless you use
+`write --places`. The report lists each photo's coordinates, so mind who you send it to.
 
 If a camera's clock was wrong, date one of the first and one of the last photos it
 affected. When both are off by the same amount, "Camera clock corrections" offers the
@@ -214,6 +216,32 @@ the placements, and ranges widen to what a name can hold (`1993/1996` becomes
 `199X-XX-XX`). Pass the plan on every run: it changes names, not metadata. Clearing
 a decision doesn't take its date out of a name; the run lists dates that have only
 the name behind them.
+
+`write` saves approved dates in `.xmp` sidecars, which most photo software reads. It
+only lists them until you add `--apply`. Existing sidecars keep everything else, such as
+darktable edits, and photos without one get `photo.jpg.xmp`. `--places` also saves the
+coordinates of a photo's life event if it has none of its own.
+
+- Only a day, month or year is written. Ranges and decades are left out: the format has
+  no way to say them.
+- `write --undo --apply` puts sidecars back as they were before, and removes those it
+  made, even after a rename. One you edited after the last write is left alone, and one
+  you edited between two writes goes back to that edit. It lists what it couldn't undo.
+  Exact copies of a photo are told apart by their sidecars' modification times, so keep
+  those when you move the files to another disk.
+- Everything a sidecar held before each write is kept in the index directory, so
+  deleting that directory also ends the way back. `write --originals DIR` copies it all
+  to an empty folder.
+- If you change a decision to a range or unknown, or clear it, the next `write` takes the
+  date out again, unless you edited the sidecar since: then it is listed. Coordinates
+  already written aren't updated.
+- If you trim or replace a photo that has a written date, run `scan`: the date still
+  isn't taken for evidence, and is listed until you decide the new picture's.
+- XML comments in a sidecar are dropped. Undo brings them back.
+- Close darktable first. It only notices changed sidecars at startup, if "look for
+  updated XMP files on startup" is on. It takes `1994` for January 1, 1994, and may
+  save that if you edit the photo there. `scan` still won't take it for evidence.
+- Try it on a copy first.
 
 ## Development
 

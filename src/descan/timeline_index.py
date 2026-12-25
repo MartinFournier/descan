@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import shutil
 import sqlite3
+from collections import defaultdict
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 
+from descan.dates import parse_date
+
 INDEX_NAME = "index.sqlite"
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 # Photos are keyed by a hash of their pixels' encoded data, so renames and
 # metadata edits keep their identity. Observations are what files say and are
@@ -126,6 +131,33 @@ CREATE TABLE life (
 ALTER TABLE decision ADD COLUMN life TEXT;
 UPDATE file SET stamp = '';
 """
+# Every sidecar written on request, one row per write and none ever deleted: what was
+# put in, exactly what the file held before (NULL when there was none), and the values
+# the photo's sidecars had of their own. ``place`` is written as observations have it.
+# ``was`` and ``stamp`` are the file's modification times before and after, which tell
+# apart copies of a photo. ``became`` has photos found beside a sidecar written for the
+# picture that was there before.
+SIDECARS = """
+CREATE TABLE sidecar (
+    id INTEGER PRIMARY KEY,
+    photo_id TEXT NOT NULL,
+    path TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    date TEXT,
+    place TEXT,
+    original BLOB,
+    own TEXT NOT NULL,
+    was INTEGER,
+    stamp INTEGER,
+    undone INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX sidecar_photo ON sidecar (photo_id);
+CREATE TABLE became (
+    photo_id TEXT NOT NULL,
+    was TEXT NOT NULL,
+    PRIMARY KEY (photo_id, was)
+);
+"""
 # From version N to N + 1.
 UPGRADES = {
     0: SCHEMA,
@@ -136,6 +168,7 @@ UPGRADES = {
     5: EVENTS,
     6: FACES,
     7: LIVES,
+    8: SIDECARS,
 }
 
 
@@ -172,7 +205,8 @@ def _has_decisions(directory: Path) -> bool:
         return False
     with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as db:
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        tables = {"decision": 2, "life": 8}  # and the version that brought them
+        # Tables with work in them, and the version that brought each.
+        tables = {"decision": 2, "life": 8, "sidecar": 9}
         return any(
             db.execute(f"SELECT EXISTS (SELECT 1 FROM {table})").fetchone()[0]
             for table, since in tables.items()
@@ -255,3 +289,69 @@ def open_index(
             f"BEGIN; {UPGRADES[step]} PRAGMA user_version = {step + 1}; COMMIT;"
         )
     return db
+
+
+@dataclass
+class Written:
+    """What descan put in a photo's sidecars, ever."""
+
+    values: set[str] = field(default_factory=set)
+    own: set[str] = field(default_factory=set)  # tag=value, there before descan
+
+    def has(self, tag: str, value: str) -> bool:
+        return value in self.values and f"{tag}={value}" not in self.own
+
+
+def written_values(db: sqlite3.Connection) -> dict[str, Written]:
+    """
+    What was written for each photo, so that a scan doesn't take it for evidence.
+
+    Undoing or correcting a date doesn't remove it from here: other software may still
+    have it and save it again. darktable reads 1994 as January 1 and may save that.
+    """
+    found: dict[str, Written] = defaultdict(Written)
+    first_of = first_photos(db)
+    for row in db.execute("SELECT photo_id, date, place, own FROM sidecar"):
+        span = parse_date(row["date"] or "")
+        first = span.earliest.isoformat() if span else None
+        written = found[first_of.get(row["photo_id"], row["photo_id"])]
+        written.values |= {v for v in (row["date"], row["place"], first) if v}
+        written.own |= set(json.loads(row["own"]))
+    found |= {key: found[first] for key, first in first_of.items() if first in found}
+    return dict(found)
+
+
+def first_photos(db: sqlite3.Connection) -> dict[str, str]:
+    """One id for all the pictures that had the same sidecar, one after another."""
+    parent: dict[str, str] = {}
+
+    def top(key: str) -> str:
+        while parent.get(key, key) != key:
+            key = parent[key]
+        return key
+
+    for photo_id, was in db.execute("SELECT photo_id, was FROM became ORDER BY rowid"):
+        parent.setdefault(photo_id, photo_id)
+        parent[top(photo_id)] = top(was)
+    return {key: top(key) for key in parent}
+
+
+@dataclass
+class Journal:
+    """Whose sidecar a file is, by where and when descan wrote it."""
+
+    written: dict[str, Written] = field(default_factory=dict)
+    at: dict[str, str] = field(default_factory=dict)  # by path
+    # By modification time: the digest and the photo.
+    made: dict[int, tuple[str, str]] = field(default_factory=dict)
+
+
+def read_journal(db: sqlite3.Connection) -> Journal:
+    journal = Journal(written_values(db))
+    for row in db.execute(
+        "SELECT photo_id, path, stamp, digest FROM sidecar ORDER BY id"
+    ):
+        journal.at[row["path"]] = row["photo_id"]
+        if row["stamp"] is not None:
+            journal.made[row["stamp"]] = row["digest"], row["photo_id"]
+    return journal
