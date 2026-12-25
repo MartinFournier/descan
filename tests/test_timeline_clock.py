@@ -1,26 +1,31 @@
+import shutil
+import subprocess
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
+import cv2
+import numpy as np
 import pytest
 
 from descan.timeline_clock import clock_corrections
-from descan.timeline_evidence import Evidence, Photo, recorded_date
+from descan.timeline_evidence import Evidence, Photo, load_photos, recorded_date
 from descan.timeline_index import open_index
 from descan.timeline_plan import Decision, load_decisions
-from descan.timeline_review import Review
-from descan.timeline_scan import Observation, PhotoFile, store
+from descan.timeline_review import Review, ReviewError
+from descan.timeline_scan import Observation, PhotoFile, device_of, scan, store
 
 TODAY = date(2026, 12, 1)
 TAG = "ExifIFD:DateTimeOriginal"
 
 
-def shoot(*days, camera="Canon"):
+def shoot(*days, camera="Canon", device="Canon no. 1234"):
     return {
         day: Photo(
             day,
             [Path(f"/{day}.jpg")],
             camera=camera,
+            device=device,
             has_exposure=True,
             evidence=[Evidence("image", TAG, "capture", day, day)],
         )
@@ -129,7 +134,7 @@ def test_accepted_corrections_are_not_proof():
 
 def test_other_cameras_scans_prints_and_future_dates_are_left_alone():
     photos = shoot(*SLOW, "2008-05-10", "2008-05-12", "2008-05-14")
-    photos["2008-05-10"].camera = "Nikon"
+    photos["2008-05-10"].device = "Nikon no. 1234"
     photos["2008-05-12"].has_exposure = False
     photos["2008-05-14"].stamp_dates = ["2008-05-14"]
     assert suggest(photos, SLOW) == {}
@@ -151,6 +156,7 @@ def test_review_offers_and_withdraws_corrections(tmp_path):
                 "s",
                 day,
                 camera="Canon",
+                device="Canon no. 1234",
                 has_exposure=True,
                 observations=seen,
             ),
@@ -159,6 +165,9 @@ def test_review_offers_and_withdraws_corrections(tmp_path):
     review.decide({"action": "date", "ids": ["2008-03-01"], "date": "2009-03-01"})
     review.decide({"action": "date", "ids": ["2008-07-04"], "date": "2009-07-04"})
     assert review.matching({"group": "clock"}) == ["2008-05-10"]
+    with pytest.raises(ReviewError, match="page by page"):  # never in bulk
+        review.decide({"action": "accept", "filter": {}, "revision": review.revision})
+    assert "2008-05-10" not in review.decisions
     # The camera's own date stays on offer.
     shown = review.assessments["2008-05-10"]
     assert shown.options == ["2009-05-10", "2008-05-10"]
@@ -174,4 +183,66 @@ def test_review_offers_and_withdraws_corrections(tmp_path):
         review.undo({})
     review.undo({})
     assert review.matching({"group": "clock"}) == []
+    db.close()
+
+
+def test_two_cameras_of_one_model_have_their_own_clocks():
+    # One was a year slow; the other, used on the same days, was right.
+    slow = shoot(*SLOW, "2008-05-10", device="Canon no. 1234")
+    right = {
+        f"other {day}": replace(photo, id=f"other {day}", device="Canon no. 5678")
+        for day, photo in shoot(*SLOW, "2008-05-10", "2008-05-11").items()
+    }
+    assert suggest({**slow, **right}, SLOW) == {"2008-05-10": "2009-05-10"}
+    # A day from each isn't two days from one.
+    first, last = SLOW.items()
+    mixed = dict([first, (f"other {last[0]}", last[1])])
+    assert suggest({**slow, **right}, mixed) == {}
+
+
+def test_a_model_alone_is_not_a_camera():
+    photos = shoot(*SLOW, "2008-05-10", device=None)
+    assert suggest(photos, SLOW) == {}
+    photos = shoot(*SLOW, "2008-05-10")
+    photos["2008-05-10"].device = None
+    assert suggest(photos, SLOW) == {}
+
+
+@pytest.mark.parametrize(
+    ("serials", "device"),
+    [
+        ({"ExifIFD:SerialNumber": 420115}, "Canon no. 420115"),
+        ({"ExifIFD:SerialNumber": "0042", "Canon:SerialNumber": 42}, "Canon no. 0042"),
+        ({"Canon:SerialNumber": "H0042"}, "Canon no. H0042"),
+        ({"ExifIFD:LensSerialNumber": 420115}, None),
+        ({"ExifIFD:SerialNumber": float("inf")}, None),  # 12E456 and 34E999
+        *(
+            ({"ExifIFD:SerialNumber": value}, None)
+            for value in ("", "0000000", 0, "12345678", "None", "unknown", "----")
+        ),
+        ({}, None),
+    ],
+)
+def test_only_a_real_serial_number_tells_cameras_apart(serials, device):
+    assert device_of(serials, "Canon") == device
+    assert device_of(serials, None) is None
+
+
+@pytest.mark.skipif(shutil.which("exiftool") is None, reason="needs exiftool")
+def test_serial_numbers_are_read_from_photos(tmp_path):
+    photos = tmp_path / "photos"
+    photos.mkdir()
+    for number, serial in enumerate(["420115", "420116", "12E45", ""]):
+        path = photos / f"{number}.jpg"
+        cv2.imwrite(str(path), np.full((16, 16, 3), number * 60, np.uint8))
+        options = ["-Make=Canon", "-Model=Canon EOS", f"-ExifIFD:SerialNumber={serial}"]
+        command = ["exiftool", "-q", "-overwrite_original", *options, str(path)]
+        subprocess.run(command, check=True)
+    db = open_index(tmp_path / "index", create=True)
+    scan(db, photos, tmp_path / "index")
+    found = [photo.device for photo in load_photos(db)]
+    assert found == ["Canon EOS no. 420115", "Canon EOS no. 420116", None, None]
+    db.execute("UPDATE file SET photo_id = (SELECT MIN(photo_id) FROM file)")
+    (copies,) = load_photos(db)
+    assert copies.device is None  # they disagree
     db.close()

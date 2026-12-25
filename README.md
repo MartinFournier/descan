@@ -193,8 +193,8 @@ Photos are offered a life event when another photo of their event or scan is in 
 they were taken within 1 km of it, or when their date fits a dated one with coordinates.
 That is only an offer.
 
-`scan` reads GPS positions already in photos and sidecars; run it again on an older
-index. No map service is used. Places stay in the index unless you use
+`scan` reads GPS positions already in photos and sidecars, and camera serial numbers; run
+it again on an older index. No map service is used. Places stay in the index unless you use
 `write --places`. The report lists each photo's coordinates, so mind who you send it to.
 
 Prints of the same size on scans that follow each other may be one batch of film. When
@@ -204,8 +204,9 @@ in the order you scanned them; a gap in their numbers ends a batch. "Same-size p
 
 If a camera's clock was wrong, date one of the first and one of the last photos it
 affected. When both are off by the same amount, "Camera clock corrections" offers the
-shifted date for that camera's photos in between, never for any before or after. Two
-cameras of the same model can't be told apart.
+shifted date for that camera's photos in between, never for any before or after. This
+needs a serial number in the photos, since two cameras of one model have two clocks. Many
+compact cameras and phones write none, so nothing is offered for theirs.
 
 In review, select photos (Shift for a run) and set a date or range (`1994`,
 `1994-08`, `1993/1996`), use the suggested date, mark it unknown, or place them
