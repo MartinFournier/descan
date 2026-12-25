@@ -19,14 +19,20 @@ import sqlite3
 import tempfile
 import time
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
 from descan.dates import format_range, parse_date, parse_metadata_date
 from descan.exiftool import ExiftoolError, edit_sidecars, read_metadata
-from descan.safe_rename import find_sidecars, main_sidecars
+from descan.safe_rename import (
+    RenameError,
+    current_sidecar,
+    find_sidecars,
+    main_sidecars,
+    rename_new,
+)
 from descan.timeline_evidence import Photo, load_photos
 from descan.timeline_index import Written, first_photos, written_values
 from descan.timeline_life import Point, load_lives, location, parse_point
@@ -45,8 +51,32 @@ BATCH = 100
 
 
 @dataclass(frozen=True)
-class Change:
+class Claim:
+    """What makes a sidecar this photo's, as it was when the work was planned."""
+
     photo_id: str
+    image: Path
+    stamp: str  # of the file that was indexed under that id
+    sidecar: Path | None  # None when there is none yet
+    shared: bool = False  # another file may own it too
+
+    def check(self) -> None:
+        """Raise if any of it changed since. Nothing may be written then."""
+        if not is_unchanged(self.image, self.stamp):
+            raise OSError(
+                f"{self.image.name} changed, moved or is gone; run scan, then try again"
+            )
+        if current_sidecar(self.image) != (self.sidecar, self.shared):
+            raise OSError(
+                f"which sidecar belongs to {self.image.name} changed; try again"
+            )
+        if self.sidecar and self.sidecar.is_symlink():
+            raise OSError("it is a link now")
+
+
+@dataclass(frozen=True)
+class Change:
+    claim: Claim
     sidecar: Path
     original: bytes | None  # None when there is no sidecar yet
     date: str | None
@@ -209,12 +239,19 @@ def plan_changes(
         ours = written.get(photo.id, Written())
         hour = _time(photo, day, record, ours) if day else ""
         own = _own(photo, record, ours)
-        changes.append(Change(photo.id, target, original, day, place, hour, own))
+        claim = Claim(photo.id, path, stamps[str(path)], sidecar)
+        changes.append(Change(claim, target, original, day, place, hour, own))
     return changes, skipped
 
 
-def _replace(path: Path, data: bytes, expected: bytes | None) -> None:
-    """Put the data there in one step, unless the file isn't what was expected."""
+def _replace(
+    path: Path, data: bytes, expected: bytes | None, check: Callable[[], None]
+) -> None:
+    """
+    Put the data there in one step, unless the file isn't what was expected.
+
+    ``check`` runs last: it raises if the sidecar isn't the photo's any more.
+    """
     temporary = path.with_name(f".descan_{secrets.token_hex(4)}.tmp")
     try:
         with temporary.open("xb") as file:
@@ -225,19 +262,19 @@ def _replace(path: Path, data: bytes, expected: bytes | None) -> None:
         now = time.time_ns()
         os.utime(temporary, ns=(now, now))
         if expected is None:
+            check()
             try:
                 os.link(temporary, path)  # never replaces a file
             except FileExistsError:
                 raise
             except OSError:  # no hard links there, as on many USB drives
-                path.open("xb").close()  # takes the name, or fails
                 try:
-                    temporary.replace(path)
-                except BaseException:
-                    path.unlink()
-                    raise
+                    rename_new(temporary, path)
+                except RenameError as error:
+                    raise OSError("this drive can't do it safely") from error
             return
         shutil.copymode(path, temporary)
+        check()
         if path.read_bytes() != expected:
             raise OSError("it changed in the meantime")
         temporary.replace(path)
@@ -287,7 +324,14 @@ def _stamp(path: Path) -> int | None:
 def _write(db: sqlite3.Connection, change: Change, data: bytes) -> None:
     place = "{:.6f}, {:.6f}".format(*change.place) if change.place else None
     path, digest = change.sidecar, _digest(data)
-    row = (change.photo_id, str(path), digest, change.date, place, change.original)
+    row = (
+        change.claim.photo_id,
+        str(path),
+        digest,
+        change.date,
+        place,
+        change.original,
+    )
     was = _stamp(path) if change.original is not None else None
     with db:  # first, so that nothing is written that can't be undone
         number = db.execute(
@@ -297,7 +341,7 @@ def _write(db: sqlite3.Connection, change: Change, data: bytes) -> None:
             (*row, change.own, was),
         ).lastrowid
     try:
-        _replace(path, data, change.original)
+        _replace(path, data, change.original, change.claim.check)
     except BaseException:
         landed = False
         with suppress(OSError):
@@ -352,10 +396,12 @@ def _trace(
     return steps
 
 
-def _put_back(path: Path, original: bytes | None, held: bytes) -> None:
+def _put_back(path: Path, original: bytes | None, held: bytes, claim: Claim) -> None:
     if original is not None:
-        _replace(path, original, held)
-    elif path.read_bytes() == held:
+        _replace(path, original, held, claim.check)
+        return
+    claim.check()
+    if path.read_bytes() == held:
         path.unlink()
     else:
         raise OSError("it changed in the meantime")
@@ -385,16 +431,25 @@ class _Files:
         # In the index, but missing or not as they were.
         self.changed: dict[str, list[tuple[Path, str]]] = defaultdict(list)
         self.owner: dict[str, str] = {}  # of the names a sidecar can have
+        stamps: dict[Path, str] = {}
         for file in db.execute("SELECT photo_id, path, stamp FROM file ORDER BY path"):
             path, photo_id = Path(file["path"]), file["photo_id"]
+            stamps[path] = file["stamp"]
             key = first.get(photo_id, photo_id)
             self.owner[f"{path}.xmp"] = self.owner[str(path.with_suffix(".xmp"))] = key
             if key in self.rows:
                 same = is_unchanged(path, file["stamp"])
                 (self.images if same else self.changed)[key].append((path, photo_id))
-        self.sidecars = main_sidecars(
-            [path for found in self.images.values() for path, _ in found]
-        )
+        everything = [path for found in self.images.values() for path, _ in found]
+        self.sidecars = main_sidecars(everything)
+        shared = find_sidecars(everything).shared
+        # By photo and sidecar: checked again before each change.
+        self.claims = {
+            (key, sidecar): Claim(photo_id, path, stamps[path], sidecar, path in shared)
+            for key, found in self.images.items()
+            for path, photo_id in found
+            if (sidecar := self.sidecars[path])
+        }
 
     def of(self, key: str) -> dict[Path | None, str]:
         """Each sidecar, and the photo it is beside; None for photos without one."""
@@ -460,7 +515,7 @@ def undo(db: sqlite3.Connection, apply: bool) -> tuple[int, int]:
                 _check_place(path)
                 original = steps[-1]["original"]
                 if apply:
-                    _put_back(path, original, held)
+                    _put_back(path, original, held, files.claims[key, path])
             except (OSError, LookupError) as error:
                 logging.warning("%s: left alone (%s)", path, error)
                 stuck = True
@@ -585,6 +640,7 @@ def withdraw(db: sqlite3.Connection, apply: bool) -> tuple[int, int]:
     keep_place: list[Change] = []
     for (path, photo_id, what, held, steps), record in zip(found, before, strict=True):
         original = steps[-1]["original"]
+        claim = files.claims[held_by[path][0], path]
         try:
             if _written_dates(record, written[photo_id]):
                 raise LookupError("an edit kept it, so take it out yourself")
@@ -594,7 +650,7 @@ def withdraw(db: sqlite3.Connection, apply: bool) -> tuple[int, int]:
                 own = steps[0]["own"]
                 keep_place.append(
                     Change(
-                        photo_id,
+                        claim,
                         path,
                         held,
                         None,
@@ -605,7 +661,7 @@ def withdraw(db: sqlite3.Connection, apply: bool) -> tuple[int, int]:
                     )
                 )
             elif apply:
-                _put_back(path, original, held)
+                _put_back(path, original, held, claim)
                 with db:
                     db.executemany(
                         "UPDATE sidecar SET undone = 1 WHERE id = ?",

@@ -540,11 +540,11 @@ def test_half_a_sidecar_is_never_left_behind(tmp_path, monkeypatch):
 
     monkeypatch.setattr(W.os, "link", refuse)
     with monkeypatch.context() as patch:
-        patch.setattr(W.Path, "replace", full)
+        patch.setattr(W, "rename_new", full)
         with pytest.raises(OSError, match="no space"):
-            W._replace(tmp_path / "a.xmp", EDITED, None)
+            W._replace(tmp_path / "a.xmp", EDITED, None, lambda: None)
     assert not list(tmp_path.iterdir())
-    W._replace(tmp_path / "a.xmp", EDITED, None)
+    W._replace(tmp_path / "a.xmp", EDITED, None, lambda: None)
     assert (tmp_path / "a.xmp").read_bytes() == EDITED
 
 
@@ -813,3 +813,109 @@ def test_a_listing_leaves_out_what_is_in_the_way(collection, caplog):
     assert "something else where the sidecar goes (2)" in caplog.text
     with pytest.raises(SystemExit):
         collection.run("write", "--originals", "x", "--undo")
+
+
+def after(monkeypatch, name, change):
+    """Run ``change`` once, right after the named step of the plan."""
+    real, waiting = getattr(W, name), [change]
+
+    def step(*arguments):
+        found = real(*arguments)
+        if waiting:
+            waiting.pop()()
+        return found
+
+    monkeypatch.setattr(W, name, step)
+
+
+def replaced(collection, name="a.jpg"):
+    """Another picture under the same name, with the size and time it had."""
+    path = collection.photos / name
+    old = path.stat()
+    path.with_name("new").write_bytes(path.read_bytes()[::-1])
+    path.with_name("new").replace(path)
+    os.utime(path, ns=(old.st_atime_ns, old.st_mtime_ns))
+
+
+def moved(collection):
+    (collection.photos / "a.jpg").rename(collection.photos.parent / "a.jpg")
+
+
+def disowned(collection):
+    """The sidecar in the other form is now the one that counts."""
+    (collection.photos / "a.jpg.xmp").write_bytes(b"another editor's")
+
+
+def shared(collection):
+    (collection.photos / "a.CR2").write_bytes(b"a raw file")
+
+
+AFTER_PLANNING = [
+    (replaced, "a.jpg changed, moved or is gone"),
+    (moved, "a.jpg changed, moved or is gone"),
+    (disowned, "which sidecar belongs to a.jpg changed"),
+    (shared, "which sidecar belongs to a.jpg changed"),
+]
+
+
+@pytest.mark.parametrize(("change", "reason"), AFTER_PLANNING)
+@pytest.mark.parametrize("step", ["write", "undo", "withdraw", "withdraw place"])
+def test_a_sidecar_is_left_alone_when_its_photo_changes_after_planning(
+    collection, monkeypatch, caplog, change, reason, step
+):
+    collection.add("a.jpg")
+    sidecar = collection.photos / "a.xmp"
+    sidecar.write_bytes(EDITED)
+    collection.run("scan")
+    options, hook = ["--apply"], "edit_sidecars"
+    if step == "withdraw place":
+        options.append("--places")
+        db = open_index(collection.index)
+        save_lives(db, {"home": Life("home", "Home", "event", None, 45.5, -73.5)})
+        db.close()
+    collection.decide(a=dated("1994-XX-XX", life=("home",)))
+    if step != "write":
+        assert collection.run("write", *options) == 0
+        hook = "_read_contents"
+        if step == "undo":
+            options, hook = ["--undo", "--apply"], "_check_place"
+        else:
+            collection.decide(a=Decision("unknown", life=("home",)))
+    held = sidecar.read_bytes()
+    assert (held == EDITED) == (step == "write")
+    caplog.clear()
+    with monkeypatch.context() as patch:
+        after(patch, hook, lambda: change(collection))
+        assert collection.run("write", *options) == 1
+    assert sidecar.read_bytes() == held
+    assert f"a.xmp: left alone ({reason}" in caplog.text or (
+        "a.xmp still says 1994" in caplog.text and reason in caplog.text
+    )
+    assert not list(collection.photos.glob(".descan*"))
+    db = open_index(collection.index)
+    rows = db.execute("SELECT original, undone FROM sidecar").fetchall()
+    db.close()
+    assert [tuple(row) for row in rows] == ([] if step == "write" else [(EDITED, 0)])
+
+
+@pytest.mark.parametrize("change", [replaced, moved, shared])
+def test_no_sidecar_is_made_for_a_photo_that_changed(collection, monkeypatch, change):
+    collection.add("a.jpg")
+    collection.run("scan")
+    collection.decide(a=dated("1994-XX-XX"))
+    after(monkeypatch, "edit_sidecars", lambda: change(collection))
+    # Beside a raw file, a.jpg.xmp is still this photo's alone.
+    assert collection.run("write", "--apply") == (0 if change is shared else 1)
+    made = (collection.photos / "a.jpg.xmp").exists()
+    assert made == (change is shared)
+
+
+def test_a_sidecar_another_editor_saves_during_undo_is_kept(collection, monkeypatch):
+    collection.add("a.jpg")
+    collection.run("scan")
+    collection.decide(a=dated("1994-XX-XX"))
+    collection.run("write", "--apply")
+    sidecar = collection.photos / "a.jpg.xmp"
+    after(monkeypatch, "_check_place", lambda: sidecar.write_bytes(EDITED))
+    assert collection.run("write", "--undo", "--apply") == 1
+    assert sidecar.read_bytes() == EDITED
