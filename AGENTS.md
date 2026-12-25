@@ -129,8 +129,8 @@ good review is on real photos. It doesn't cover OCR, picture matching or faces.
 
 ## Known gaps
 
-- Dates approved in bulk hide a wrong camera clock: nothing is offered for photos that
-  have a date, and those dates count against a correction.
+- A camera date approved on screen counts as proof that the clock was right, even if
+  nobody could tell; only those approved with "Select all" don't (`Decision.bulk`).
 - Two genuinely touching prints can merge into one box.
 - Very light / low-detail prints under-detect; lower `--min-area`.
 - Not 100%; expect a small manual pass.

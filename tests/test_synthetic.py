@@ -94,15 +94,15 @@ def test_a_wrong_clock_is_corrected_if_found_before_bulk_approval(collection):
     assert "clock" not in faults
 
 
-def test_a_wrong_clock_found_later_needs_the_camera_put_off(collection):
+def test_a_wrong_clock_found_after_bulk_approval_is_corrected(collection):
     made, reviewer = collection
     review, slow = reviewer.review, slow_photos(made)
     reviewer.approve_in_bulk()
-    camera = {"camera": "Camera 0", "state": "all"}
-    fix_ends(made, review, slow)
-    # Nothing is offered, as every photo has a date. This is a gap, not a wish.
-    assert all(review.assessments[key].group != "clock" for key in slow)
-    later = {"action": "deferred", "filter": camera, "revision": review.revision}
-    review.decide(later)
+    before = approved(made, review)
     fix_ends(made, review, slow)
     check_clock(made, review, slow)
+    assert review.doubted == set(slow[1:-1]) & set(before[False])  # and no others
+    reviewer.accept_corrections()
+    faults = {made.truth[key].fault for key in approved(made, review)[False]}
+    assert "clock" not in faults
+    assert not review.doubted

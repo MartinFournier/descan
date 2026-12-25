@@ -90,6 +90,9 @@ def clock_corrections(
     """
     Corrected dates for undecided photos, from approved ones by the same camera.
 
+    Also for photos approved in bulk, if their date then looks wrong. Nobody looked at
+    those, so their dates say nothing about the clock either.
+
     That is one camera, by its serial number: another of the same model has its own
     clock, so photos that don't say which one took them are left out.
     A clock can be reset or put right at any time, so a correction covers only
@@ -110,7 +113,7 @@ def clock_corrections(
             for _, photo_id in group:
                 decision = decisions.get(photo_id, Decision())
                 span = parse_date(decision.date) if decision.date else None
-                if not span or decision.basis:
+                if not span or decision.basis or decision.bulk:
                     continue
                 if span.earliest == span.latest:
                     day.exact.append(span.earliest)
@@ -129,7 +132,8 @@ def clock_corrections(
             for recorded, photo_id in members:
                 if not run[0].recorded <= recorded <= run[-1].recorded:
                     continue
-                if decisions.get(photo_id, Decision()).decided:
+                decision = decisions.get(photo_id, Decision())
+                if decision.decided and not decision.bulk:
                     continue
                 fixed = _apply(recorded, shift)
                 printed = photos[photo_id].stamp_dates
@@ -139,11 +143,12 @@ def clock_corrections(
                     or (printed and not _fits(fixed, printed))
                 ):
                     continue
-                results[photo_id] = Assessment(
-                    "clock",
-                    fixed.isoformat(),
-                    [reason, f"The file says {recorded.isoformat()}"],
-                )
+                reasons = [reason, f"The file says {recorded.isoformat()}"]
+                if decision.decided:
+                    if _fits(fixed, [decision.date or ""]):
+                        continue
+                    reasons.append("You approved its date together with others")
+                results[photo_id] = Assessment("clock", fixed.isoformat(), reasons)
     return results
 
 
