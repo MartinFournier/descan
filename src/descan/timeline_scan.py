@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import re
@@ -21,7 +22,7 @@ from descan.exiftool import read_metadata, require_image_hash
 from descan.identity import BATCH_SIZE, photo_id
 from descan.imageio import HEIF_EXTENSIONS, SUPPORTED_EXTENSIONS, find_input_files
 from descan.safe_rename import main_sidecars
-from descan.timeline_index import thumbnail_path
+from descan.timeline_index import Journal, Written, read_journal, thumbnail_path
 
 THUMBNAIL_SIZE = 480
 
@@ -56,6 +57,7 @@ class PhotoFile:
     has_exposure: bool = False
     thumb_error: str | None = None
     observations: list[Observation] = field(default_factory=list)
+    was: str | None = None  # the picture its sidecar was written for, if another
 
 
 @dataclass
@@ -195,10 +197,37 @@ def write_thumbnail(target: Path, data: bytes) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def previous_photo(photo: PhotoFile, sidecar: Path, journal: Journal) -> str | None:
+    """The photo descan wrote this sidecar for, if the picture was replaced since."""
+    ours = journal.written.get(photo.photo_id)
+    was = journal.at.get(str(sidecar))
+    if was and ours is None:
+        then = journal.written[was]
+        if any(
+            o.source == "sidecar" and then.has(o.tag, o.date or o.raw)
+            for o in photo.observations
+        ):
+            return was
+    digest, was = journal.made.get(sidecar.stat().st_mtime_ns, (None, None))
+    if (
+        was
+        and journal.written[was] is not ours
+        and hashlib.sha256(sidecar.read_bytes()).hexdigest() == digest
+    ):
+        return was
+    return None
+
+
 def read_batch(
-    batch: list[tuple[Path, Path | None, str]], directory: Path
+    batch: list[tuple[Path, Path | None, str]],
+    directory: Path,
+    journal: Journal,
 ) -> list[PhotoFile | Problem]:
-    """Read images, given with their sidecar and stamp."""
+    """
+    Read images, given with their sidecar and stamp.
+
+    ``journal`` has the values descan itself put in sidecars: copies, not evidence.
+    """
     paths = [path for image, sidecar, _ in batch for path in (image, sidecar) if path]
     records = read_metadata(list(dict.fromkeys(paths)), *OPTIONS)
 
@@ -234,6 +263,19 @@ def read_batch(
             filename_observation(image),
         ]
         photo.observations += [item for item in extra if item]
+        if sidecar:
+            try:
+                photo.was = previous_photo(photo, sidecar, journal)
+            except OSError as error:
+                results.append(Problem(image, error.strerror or str(error)))
+                continue
+        for key in filter(None, (identity, photo.was)):
+            ours = journal.written.get(key, Written())
+            for item in photo.observations:
+                if item.source == "sidecar" and ours.has(
+                    item.tag, item.date or item.raw
+                ):
+                    item.kind = "derived"
 
         thumbnail = thumbnail_path(directory, identity)
         if not thumbnail.exists():
@@ -266,6 +308,10 @@ def store(db: sqlite3.Connection, photo: PhotoFile) -> None:
             photo.has_exposure,
         ),
     )
+    if photo.was:
+        db.execute(
+            "INSERT OR IGNORE INTO became VALUES (?, ?)", (photo.photo_id, photo.was)
+        )
     db.executemany(
         "INSERT OR REPLACE INTO observation VALUES (?, ?, ?, ?, ?, ?, ?)",
         [
@@ -341,9 +387,12 @@ def scan(db: sqlite3.Connection, photos: Path, directory: Path) -> dict[str, int
         db.execute("INSERT OR REPLACE INTO meta VALUES ('photos', ?)", (str(photos),))
         db.executemany("DELETE FROM file WHERE path = ?", [(path,) for path in gone])
 
+    journal = read_journal(db)
     pool = ThreadPoolExecutor(max_workers=os.cpu_count())
     try:
-        jobs = pool.map(lambda batch: read_batch(batch, directory), _batches(changed))
+        jobs = pool.map(
+            lambda batch: read_batch(batch, directory, journal), _batches(changed)
+        )
         with tqdm(
             total=len(changed), unit="photo", disable=not sys.stderr.isatty()
         ) as bar:

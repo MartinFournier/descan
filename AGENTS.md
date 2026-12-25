@@ -50,9 +50,13 @@ Core split into small modules (the split pipeline is `imageio` -> `detect` ->
   `timeline_life.py` (life events, people, places: what the reviewer says, so they
   limit dates instead of guessing them),
   `timeline_report.py` (HTML),
-  `timeline_plan.py` (decisions, plan file), `timeline_review.py` (local server).
-  Must never write to photos or sidecars.
-- `exiftool.py` — the only way to call exiftool: file names can't become options.
+  `timeline_plan.py` (decisions, plan file), `timeline_review.py` (local server),
+  `timeline_write.py` (approved dates into sidecars, on request).
+  Nothing may write to photos; only `timeline_write.py` may write sidecars, adding what
+  they held to the index first. Those rows are never deleted: they are the only way back.
+  Dates it wrote are never evidence (`written_values`).
+- `exiftool.py` — the only way to call exiftool: file names can't become options. It
+  edits copies of sidecars and refuses an edit that changes anything else.
 
 ## Environment gotchas
 
