@@ -62,7 +62,7 @@ descan-trim ~/Out
 
 Shows only crops it would change, original beside trim. **y** accept, **n**
 skip, **f** flag, **q** quit. Flagged files move to `to-split/` for the next
-step.
+step, unless one of the same name is already there: re-split that one first.
 
 ## `descan-crop`
 
