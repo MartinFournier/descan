@@ -158,6 +158,7 @@ def write_report(
         "sidecar": "The image has no date; probably typed in by hand.",
         "stamp": "Read from the print by OCR; compare with the picture of it.",
         "event": "Appear in review, once a matching photo is dated.",
+        "life": "Appear in review, once photos are added to a life event.",
         "face": "Appear in review, once photos of one person are dated.",
         "clock": "Appear in review, once a few of a camera's photos are dated.",
         "check": "Conflicts, scanner dates and other doubtful values.",
