@@ -29,6 +29,7 @@ project follows [Semantic Versioning](https://semver.org/).
 - `descan-timeline review`: decide a scan, event or folder at once, with exceptions.
 - `descan-timeline write`: save approved dates, and places if asked, in `.xmp`
   sidecars. Lists them first, and can be undone.
+- `descan-timeline review`: offers dates between same-size prints scanned together.
 - `descan-rename --timeline PLAN`: use the plan's dates and placements.
 
 ### Changed

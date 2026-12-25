@@ -189,6 +189,11 @@ date fits a dated one with coordinates. That is only an offer.
 index. No map service is used. Places stay in the index unless you use
 `write --places`. The report lists each photo's coordinates, so mind who you send it to.
 
+Prints of the same size on scans that follow each other may be one batch of film. When
+the nearest dated ones before and after an undated print are within a year of each
+other, that period is offered, never suggested. This needs `link`, and scan files named
+in the order you scanned them; a gap in their numbers ends a batch. "Same-size prints" on a card shows its batch.
+
 If a camera's clock was wrong, date one of the first and one of the last photos it
 affected. When both are off by the same amount, "Camera clock corrections" offers the
 shifted date for that camera's photos in between, never for any before or after. Two
