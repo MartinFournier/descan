@@ -6,6 +6,7 @@ Some crops keep a large white block on one side (the box overshot into the
 scanner lid). For each affected crop this shows the original on the left and a
 suggested trim on the right; accept or reject with one key.
 
+Only PNGs are trimmed, as saving any other format here would lose its metadata.
 Only crops the trimmer would actually change are shown, so a folder of ~250 is
 a quick pass over the few dozen that need it.
 
@@ -195,6 +196,15 @@ def main() -> int:
     else:
         logging.error("No usable input at %s", input_path)
         return 2
+
+    others = [path for path in files if path.suffix.lower() != ".png"]
+    if others:
+        logging.warning(
+            "%d file(s) that aren't PNG left alone, first: %s", len(others), others[0]
+        )
+        files = [path for path in files if path.suffix.lower() == ".png"]
+        if not files:
+            return 2
 
     queue = []
     for path in files:
