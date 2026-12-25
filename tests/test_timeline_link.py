@@ -289,3 +289,24 @@ def test_links_of_an_older_index_count_once_searched_again(setup, scan_dates, tm
         assert judged(upgraded)[0].scan is None
         L.link(upgraded, scans)
         assert judged(upgraded)[0].scan == scans / "scan_0.png"
+
+
+def test_review_corrupt_replacement_must_not_remain_known(setup, scan_dates):
+    scans, pages, db, add = setup
+    add("a", pages[0][300:500, 40:340])
+    L.link(db, scans)
+    (photo,) = load_photos(db)
+    assert photo.scan == scans / "scan_0.png"
+    (scans / "scan_0.png").write_bytes(b"not an image")
+    L.link(db, scans)
+    (photo,) = load_photos(db)
+    assert photo.scan is None
+    assert photo.maybe_scan_dates == []
+    assert db.execute(
+        "SELECT 1 FROM meta WHERE key = ?", (f"linking {scans}",)
+    ).fetchone()
+    write_png(scans / "scan_0.png", pages[0], 1)
+    L.link(db, scans)
+    (photo,) = load_photos(db)
+    assert photo.scan == scans / "scan_0.png"
+    assert photo.scan_date == SCANNED

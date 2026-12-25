@@ -919,3 +919,30 @@ def test_a_sidecar_another_editor_saves_during_undo_is_kept(collection, monkeypa
     after(monkeypatch, "_check_place", lambda: sidecar.write_bytes(EDITED))
     assert collection.run("write", "--undo", "--apply") == 1
     assert sidecar.read_bytes() == EDITED
+
+
+@pytest.mark.parametrize("operation", ["undo", "withdraw"])
+def test_review_shared_sidecar_must_not_be_mutated(collection, operation):
+    collection.add("a.jpg")
+    sidecar = collection.photos / "a.xmp"
+    sidecar.write_bytes(EDITED)
+    assert collection.run("scan") == 0
+    collection.decide(a=dated("1994-08-XX"))
+    assert collection.run("write", "--apply") == 0
+    assert sidecar.read_bytes() != EDITED
+    collection.add("a.png")
+    before = collection.files()
+    if operation == "undo":
+        status = collection.run("write", "--undo", "--apply")
+    else:
+        collection.decide(a=Decision("unknown"))
+        status = collection.run("write", "--apply")
+    assert collection.files() == before
+    assert status != 0
+    (collection.photos / "a.png").unlink()
+    if operation == "undo":
+        status = collection.run("write", "--undo", "--apply")
+    else:
+        status = collection.run("write", "--apply")
+    assert status == 0
+    assert sidecar.read_bytes() == EDITED

@@ -251,14 +251,20 @@ def link(db: sqlite3.Connection, scans_directory: Path) -> dict[str, int]:
         for row in db.execute("SELECT * FROM link_scan")
     }
     waiting: list[tuple[Path, str, int]] = []  # scan, its stamp, crops done
+    obsolete = []
+    pending = False
     for scan in scans:
         try:
             stamp = file_stamp(scan, None)
         except OSError as error:
             logging.warning("%s: %s", scan.name, error)
+            obsolete.append((str(scan),))
+            pending = True
             continue
         known, upto = searched.get(str(scan), ("", 0))
-        upto = upto if known == stamp else 0
+        if known != stamp:
+            obsolete.append((str(scan),))
+            upto = 0
         if not upto or upto < last:
             waiting.append((scan, stamp, upto))
     unfinished = f"linking {scans_directory}"
@@ -267,9 +273,11 @@ def link(db: sqlite3.Connection, scans_directory: Path) -> dict[str, int]:
 
     pool = ThreadPoolExecutor(max_workers=workers)
     try:
-        if waiting:
+        if waiting or pending:
             with db:
                 db.execute("INSERT OR REPLACE INTO meta VALUES (?, '1')", (unfinished,))
+                db.executemany("DELETE FROM link WHERE scan = ?", obsolete)
+                db.executemany("DELETE FROM link_scan WHERE path = ?", obsolete)
         needed = min((upto for *_, upto in waiting), default=last)
         reading = [item for item in crops.items() if numbers[item[0]] > needed]
         strips: list[tuple[int, Strip]] = []
@@ -313,15 +321,14 @@ def link(db: sqlite3.Connection, scans_directory: Path) -> dict[str, int]:
             return links, digest.hexdigest()
 
         results = zip(waiting, pool.map(search, waiting), strict=True)
-        for (path, stamp, done), result in tqdm(
+        for (path, stamp, _), result in tqdm(
             results, total=len(waiting), unit="scan", disable=quiet
         ):
             if result is None:
+                pending = True
                 continue
             links, digest = result
             with db:
-                if not done:  # a new scan, or another picture in its place
-                    db.execute("DELETE FROM link WHERE scan = ?", (str(path),))
                 db.executemany(
                     "INSERT OR REPLACE INTO link VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     [
@@ -345,10 +352,11 @@ def link(db: sqlite3.Connection, scans_directory: Path) -> dict[str, int]:
                 )
     finally:
         pool.shutdown(cancel_futures=True)
-    with db:
-        if scans:
-            _drop_missing_scans(db, scans_directory)
-        db.execute("DELETE FROM meta WHERE key IN ('linking', ?)", (unfinished,))
+    if not pending:
+        with db:
+            if scans:
+                _drop_missing_scans(db, scans_directory)
+            db.execute("DELETE FROM meta WHERE key IN ('linking', ?)", (unfinished,))
     for (key,) in db.execute("SELECT key FROM meta WHERE key LIKE 'linking %'"):
         logging.warning(
             "No photo's scan counts as known until link has finished with %s too",
