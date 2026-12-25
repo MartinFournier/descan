@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "Split, orient, and tidy the individual photos out of flatbed scans."
 readme = "README.md"
 license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 requires-python = ">=3.12"
 dependencies = ["opencv-python>=5", "numpy", "pillow-heif", "tqdm"]
 
@@ -28,12 +29,13 @@ descan-crop = "descan.manualcrop:main"
 descan-rename = "descan.rename_photos:main"
 descan-montage = "descan.montage:main"
 descan-timeline = "descan.timeline:main"
+descan-fetch-models = "descan.models:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-descan = ["assets/*.onnx", "assets/*.html"]
+descan = ["assets/*.onnx", "assets/*.html", "assets/*.json"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

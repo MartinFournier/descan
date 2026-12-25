@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from dataclasses import dataclass, field
@@ -9,14 +10,17 @@ from datetime import date
 from pathlib import Path
 
 from descan.dates import DateRange, parse_date
+from descan.stamps import year_is_sure
 
 # Review groups, most trustworthy first.
 GROUPS = {
     "camera": "Camera dates",
     "sidecar": "Dates only in the sidecar",
+    "stamp": "Dates printed on the photo",
     "check": "Dates to check",
     "undated": "No date",
 }
+CLAIMS = ("capture", "digitized", "filename")  # kinds that can date a photo
 SCANNER = re.compile(
     r"scan|perfection|expression \d|opticfilm|coolscan|v[5-8]\d\d photo", re.IGNORECASE
 )
@@ -41,6 +45,8 @@ class Photo:
     evidence: list[Evidence] = field(default_factory=list)
     scan: Path | None = None  # the scan it was cut from
     scan_date: str | None = None
+    stamp: str | None = None  # date text read off the print
+    stamp_dates: list[str] = field(default_factory=list)  # what it could mean
 
 
 @dataclass
@@ -48,6 +54,8 @@ class Assessment:
     group: str
     suggested: str | None  # a date as in descan.dates, or None
     reasons: list[str]
+    options: list[str] = field(default_factory=list)  # to choose between
+    trusted: bool = False  # the photo's own date is good; never borrow another
 
 
 def load_photos(db: sqlite3.Connection) -> list[Photo]:
@@ -70,6 +78,10 @@ def load_photos(db: sqlite3.Connection) -> list[Photo]:
         if row["photo_id"] in photos:
             photos[row["photo_id"]].scan = Path(row["scan"])
             photos[row["photo_id"]].scan_date = row["scan_date"]
+    for row in db.execute("SELECT * FROM stamp WHERE text IS NOT NULL"):
+        if row["photo_id"] in photos:
+            photos[row["photo_id"]].stamp = row["text"]
+            photos[row["photo_id"]].stamp_dates = json.loads(row["dates"])
     return list(photos.values())
 
 
@@ -77,13 +89,62 @@ def _span(item: Evidence) -> DateRange | None:
     return parse_date(item.date) if item.date else None
 
 
-def assess(photo: Photo, today: date) -> Assessment:
+def _is_date(item: Evidence) -> bool:
     # GPS time is UTC, so it can fall a day away; it isn't used as the date.
-    claims = [
-        e
-        for e in photo.evidence
-        if e.kind == "capture" and _span(e) and not e.tag.endswith(":GPSDateTime")
-    ]
+    return _span(item) is not None and not item.tag.endswith(":GPSDateTime")
+
+
+def assess(photo: Photo, today: date) -> Assessment:
+    """Weigh the metadata, then what is printed on the photo, if anything."""
+    metadata = _assess_metadata(photo, today)
+    if not photo.stamp_dates:
+        return metadata
+
+    def agree(days: list[str], items: list[Evidence]) -> list[str]:
+        spans = [parse_date(day) for day in days]
+        recorded = [_span(item) for item in items]
+        return [
+            day
+            for day, span in zip(days, spans, strict=True)
+            if span and any(other and span.overlaps(other) for other in recorded)
+        ]
+
+    claims = [e for e in photo.evidence if e.kind in CLAIMS and _is_date(e)]
+    agreeing = agree(photo.stamp_dates, claims)
+    printed = f"Printed on the photo: {photo.stamp}"
+    if metadata.trusted:
+        if agreeing:
+            return metadata
+        return Assessment(
+            "check",
+            metadata.suggested,
+            [*metadata.reasons, f"{printed}, which differs"],
+            photo.stamp_dates,
+            trusted=True,
+        )
+    # Agreement with any doubtful file date settles an ambiguous stamp.
+    options = agreeing or photo.stamp_dates
+    reasons = [f"{printed} (check the reading)"]
+    settled = len(options) == 1
+    if not agreeing and not year_is_sure(photo.stamp or ""):
+        settled = False
+        reasons.append("The number could be a day instead of a year")
+    reasons += dict.fromkeys(
+        f"The {'filename' if e.kind == 'filename' else e.source} says {e.date}"
+        for e in claims
+        if not agree(options, [e])
+    )
+    return Assessment(
+        "stamp",
+        options[0] if settled else None,
+        reasons,
+        photo.stamp_dates,
+        trusted=True,
+    )
+
+
+def _assess_metadata(photo: Photo, today: date) -> Assessment:
+    claims = [e for e in photo.evidence if e.kind == "capture" and _is_date(e)]
     if not claims:
         claims = [e for e in photo.evidence if e.kind == "digitized" and _span(e)]
     if not claims:
@@ -122,6 +183,10 @@ def assess(photo: Photo, today: date) -> Assessment:
 
     if not reasons and not photo.has_exposure:
         if all(e.source == "sidecar" for e in claims):
-            return Assessment("sidecar", best.date, ["Not in the image itself"])
+            return Assessment(
+                "sidecar", best.date, ["Not in the image itself"], trusted=True
+            )
         reasons.append("No camera settings recorded: may be a scan or edit date")
-    return Assessment("check" if reasons else "camera", best.date, reasons)
+    if reasons:
+        return Assessment("check", best.date, reasons)
+    return Assessment("camera", best.date, [], trusted=True)

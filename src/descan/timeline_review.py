@@ -20,7 +20,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 
 from descan.dates import format_range, is_plausible, parse_date
 from descan.timeline_evidence import GROUPS, assess, load_photos
-from descan.timeline_index import thumbnail_path
+from descan.timeline_index import stamp_path, thumbnail_path
 from descan.timeline_plan import Decision, find_cycle, load_decisions, save_decisions
 from descan.timeline_scan import is_unchanged, render_thumbnail
 
@@ -119,6 +119,8 @@ class Review:
             "scanName": photo.scan.name if photo.scan else None,
             "suggested": result.suggested,
             "reasons": result.reasons,
+            "options": result.options if len(result.options) > 1 else [],
+            "stamp": photo.stamp,
             "status": decision.status,
             "date": decision.date,
             "after": self.names.get(decision.after or "", decision.after),
@@ -327,7 +329,7 @@ def make_server(review: Review, port: int = 0) -> tuple[ThreadingHTTPServer, str
             elif route == "api/photos":
                 query = dict(parse_qsl(urlsplit(self.path).query))
                 self.json(review.listing(query))
-            elif route and route.startswith(("thumb/", "image/")):
+            elif route and route.startswith(("thumb/", "image/", "stamp/")):
                 kind, _, photo_id = route.partition("/")
                 self.send_picture(kind, photo_id)
             else:
@@ -339,6 +341,8 @@ def make_server(review: Review, port: int = 0) -> tuple[ThreadingHTTPServer, str
                     raise FileNotFoundError(photo_id)
                 if kind == "thumb":
                     data = thumbnail_path(review.directory, photo_id).read_bytes()
+                elif kind == "stamp":
+                    data = stamp_path(review.directory, photo_id).read_bytes()
                 else:
                     data = review.large(photo_id)
             except Exception:  # missing or undecodable: the page shows a note

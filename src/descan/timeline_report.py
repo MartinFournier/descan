@@ -10,7 +10,7 @@ from itertools import groupby
 from pathlib import Path
 
 from descan.timeline_evidence import GROUPS, Assessment, Photo, assess, load_photos
-from descan.timeline_index import thumbnail_path
+from descan.timeline_index import stamp_path, thumbnail_path
 
 PAGE_SIZE = 120
 
@@ -34,6 +34,7 @@ nav [aria-current] { font-weight: 650; }
   padding: 10px; min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
 .card img, .noimage { width: 100%; height: 170px; object-fit: contain;
   display: grid; place-items: center; }
+.card img.stamp { height: 44px; }
 .card strong { display: block; font-size: 15px; margin-top: 6px; }
 .reason { color: var(--warn); margin: 4px 0; }
 details { margin-top: 4px; }
@@ -58,11 +59,16 @@ def card(photo: Photo, assessment: Assessment, directory: Path, output: Path) ->
         image = f'<img loading="lazy" src="{source}" alt="{escape(path.name)}">'
     else:
         image = '<div class="noimage muted">No preview</div>'
+    if photo.stamp:
+        crop = Path(os.path.relpath(stamp_path(directory, photo.id), output)).as_posix()
+        image += f'<img class="stamp" src="{escape(crop)}" alt="Printed date">'
     parts = [
         f'<article class="card"><a href="{escape(path.as_uri())}">{image}</a>',
         f"<strong>{assessment.suggested or 'No date'}</strong>",
         f"<div>{escape(path.name)}</div>",
     ]
+    if len(assessment.options) > 1:
+        parts.append(f"<div>Could be {' or '.join(assessment.options)}</div>")
     if len(photo.paths) > 1:
         parts.append(f'<div class="muted">{len(photo.paths)} exact copies</div>')
     if photo.camera:
@@ -136,6 +142,7 @@ def write_report(db: sqlite3.Connection, directory: Path, today: date) -> Path:
     explain = {
         "camera": "Consistent dates, with camera settings to back them up.",
         "sidecar": "The image has no date; probably typed in by hand.",
+        "stamp": "Read from the print by OCR; compare with the picture of it.",
         "check": "Conflicts, scanner dates and other doubtful values.",
         "undated": "No usable date in the image, sidecar or filename.",
     }

@@ -4,6 +4,7 @@ Work out when each photo in a collection was taken.
 
     descan-timeline scan ~/Photos      # index dates and thumbnails
     descan-timeline link ~/Photos ~/Scans  # find each crop's scan (optional)
+    descan-timeline stamps ~/Photos    # read dates printed on the photos
     descan-timeline report ~/Photos    # contact sheets of what was found
 
 Then ``review`` to decide dates in a browser and ``export`` to save them as a plan.
@@ -68,6 +69,17 @@ def parse_arguments() -> argparse.Namespace:
         help="Find which scan each crop was cut from.",
     )
     link.add_argument("scans", type=Path, help="Folder of original scans (recursive).")
+
+    stamps = commands.add_parser(
+        "stamps",
+        parents=[common],
+        help="Read dates printed on the photos (OCR, on this machine).",
+    )
+    stamps.add_argument(
+        "--all",
+        action="store_true",
+        help="Also read photos that already have a consistent camera date.",
+    )
 
     report = commands.add_parser(
         "report",
@@ -162,6 +174,27 @@ def run_link(directory: Path, scans: Path) -> int:
     return 0
 
 
+def run_stamps(directory: Path, everything: bool) -> int:
+    from descan.models import require
+    from descan.timeline_stamps import read_stamps
+
+    require("stamps")
+    db = open_index(directory)
+    try:
+        counts = read_stamps(db, directory, everything)
+    except KeyboardInterrupt:
+        logging.warning("Interrupted; run the same command again to resume.")
+        return 130
+    finally:
+        db.close()
+    logging.info(
+        "%(read)d photo(s) read, %(found)d with a printed date, "
+        "%(unreadable)d unreadable. Check the readings in review.",
+        counts,
+    )
+    return 0
+
+
 def run_report(directory: Path, open_browser: bool) -> int:
     from descan.timeline_report import write_report
 
@@ -235,6 +268,8 @@ def main() -> int:
     try:
         if args.command == "link":
             return run_link(directory, args.scans.expanduser().resolve())
+        if args.command == "stamps":
+            return run_stamps(directory, args.all)
         if args.command == "report":
             return run_report(directory, args.open)
         if args.command == "review":

@@ -138,27 +138,34 @@ def first_value(record: dict, *tags: str) -> str | None:
     return None
 
 
-def render_thumbnail(source: Path, size: int = THUMBNAIL_SIZE) -> bytes:
-    """Upright 8-bit JPEG; raises when the image can't be decoded."""
+def load_upright(source: Path) -> np.ndarray:
+    """Decode to upright 8-bit BGR; raises when the image can't be decoded."""
     if source.suffix.lower() in HEIF_EXTENSIONS:
         import pillow_heif
 
         heif = pillow_heif.open_heif(source, convert_hdr_to_8bit=True)
-        image = np.asarray(heif.to_pillow().convert("RGB"))[:, :, ::-1]
-    else:
-        data = np.fromfile(source, dtype=np.uint8)
-        decoded = cv2.imdecode(data, cv2.IMREAD_COLOR) if data.size else None
-        if decoded is None:
-            raise ValueError("could not decode the image")
-        image = decoded
+        return np.asarray(heif.to_pillow().convert("RGB"))[:, :, ::-1].copy()
+    data = np.fromfile(source, dtype=np.uint8)
+    image = cv2.imdecode(data, cv2.IMREAD_COLOR) if data.size else None
+    if image is None:
+        raise ValueError("could not decode the image")
+    return image
+
+
+def encode_jpeg(image: np.ndarray, size: int) -> bytes:
+    """JPEG no larger than ``size`` pixels on its longest side."""
     scale = size / max(image.shape[:2])
     if scale < 1:
         shape = [max(1, round(side * scale)) for side in image.shape[1::-1]]
         image = cv2.resize(image, shape, interpolation=cv2.INTER_AREA)
     success, encoded = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 82])
     if not success:
-        raise ValueError("could not encode the thumbnail")
+        raise ValueError("could not encode the image")
     return encoded.tobytes()
+
+
+def render_thumbnail(source: Path, size: int = THUMBNAIL_SIZE) -> bytes:
+    return encode_jpeg(load_upright(source), size)
 
 
 def write_thumbnail(target: Path, data: bytes) -> None:
