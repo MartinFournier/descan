@@ -38,6 +38,8 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `descan-split`, `descan-crop` and `descan-trim` keep the scan's colour profile and
+  resolution (DPI) in each crop.
 - `descan-rename`: undated files get `XXXX-XX-XX` (sorts last) instead of
   `0000-00-00`; existing `0000-00-00` prefixes migrate on the next `--apply`.
 - `descan-rename`: numbers are written `seqNNN`, not `pNNN` (which `descan-split`

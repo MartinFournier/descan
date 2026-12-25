@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from descan import autocrop_review
+from descan.imageio import Look, read_image, read_look, write_png
 
 
 def test_trim_box_peels_white_side():
@@ -73,3 +74,15 @@ def test_only_png_crops_are_trimmed(tmp_path, trim, caplog):
     assert (tmp_path / "photo.jpg").read_bytes() == before
     assert "1 file(s) that aren't PNG left alone" in caplog.text
     assert cv2.imread(str(crop)).shape[0] < 400
+
+
+def test_trimming_keeps_the_colour_profile_and_resolution(tmp_path, trim):
+    path = tmp_path / "x_p01.png"
+    write_crop(path)
+    profile = b"\0" * 16 + b"RGB " + b"profile"
+    write_png(path, read_image(path), 6, Look(profile, 300))
+    before = read_look(path)
+    assert before.profile == profile
+    assert trim("y", tmp_path) == 0
+    assert read_image(path).shape[0] < 400
+    assert read_look(path) == before

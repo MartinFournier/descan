@@ -34,7 +34,13 @@ import cv2
 import numpy as np
 
 from descan.cliargs import add_png_compression, add_recursive
-from descan.imageio import SUPPORTED_EXTENSIONS, find_input_files, read_image, write_png
+from descan.imageio import (
+    SUPPORTED_EXTENSIONS,
+    find_input_files,
+    read_image,
+    read_look,
+    write_png,
+)
 from descan.safe_rename import RenameError, rename_new
 
 
@@ -162,7 +168,8 @@ def review(
 
         key = cv2.waitKey(0) & 0xFF
         if key in (ord("y"), 13, 32, 83, 84):  # y, enter, space, right/down arrow
-            write_png(path, trimmed.copy(), args.png_compression)
+            look = read_look(path)
+            write_png(path, trimmed.copy(), args.png_compression, look)
             logging.info("trimmed %s -> %dx%d", path.name, x1 - x0, y1 - y0)
             accepted += 1
             index += 1

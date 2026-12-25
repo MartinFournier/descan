@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from descan import manualcrop
+from descan.imageio import Look, read_look, write_png
 
 
 @pytest.fixture
@@ -75,3 +76,13 @@ def test_overwrite_refuses_files_of_one_name(tmp_path, crop):
     assert not out.exists()
     assert crop(scans, out, "--recursive", "--replace") == 0
     assert len(names(out)) == 4
+
+
+def test_crops_keep_the_colour_profile_and_resolution(tmp_path, crop):
+    profile = b"\0" * 16 + b"RGB " + b"profile"
+    write_png(
+        tmp_path / "x.png", np.zeros((30, 40, 3), np.uint8), 6, Look(profile, 300)
+    )
+    assert crop(tmp_path / "x.png", tmp_path) == 0
+    assert read_look(tmp_path / "x_p01.png") == read_look(tmp_path / "x.png")
+    assert read_look(tmp_path / "x_p01.png").profile == profile
