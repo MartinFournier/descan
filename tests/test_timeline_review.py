@@ -347,7 +347,10 @@ def test_malformed_plan_files_are_refused(tmp_path, content):
 
 def test_version_1_index_is_upgraded(tmp_path):
     db = open_index(tmp_path, create=True)
-    db.executescript("DROP TABLE link; DROP TABLE decision; PRAGMA user_version = 1;")
+    db.executescript(
+        "DROP TABLE stamp; DROP TABLE link; DROP TABLE decision;"
+        " PRAGMA user_version = 1;"
+    )
     db.close()
     db = open_index(tmp_path)
     assert P.load_decisions(db) == {}
@@ -434,3 +437,19 @@ def test_server_needs_the_secret_and_a_local_host(setup, monkeypatch):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_printed_dates_offer_options_and_limit_batches(setup, monkeypatch):
+    db, directory, _ = setup
+    rows = [("scan1", '["1994-03-04", "1994-04-03"]'), ("scan2", '["1994-08-28"]')]
+    for photo_id, dates in rows:
+        db.execute("INSERT INTO stamp VALUES (?, 1, 'text', 0.9, ?)", (photo_id, dates))
+    review = Review(db, directory, ROOT)
+    shown = {photo["id"]: photo for photo in review.listing({})["photos"]}
+    assert shown["scan1"]["options"] == ["1994-03-04", "1994-04-03"]
+    assert shown["scan1"]["suggested"] is None
+    assert shown["scan2"]["suggested"] == "1994-08-28"
+    monkeypatch.setattr("descan.timeline_review.PAGE_SIZE", 1)
+    chosen = {"group": "stamp"}
+    with pytest.raises(ReviewError, match="page by page"):
+        review.decide({"action": "accept", "filter": chosen, "revision": 0})

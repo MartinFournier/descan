@@ -23,8 +23,9 @@ python -m venv .venv
 ```
 
 Installs the `descan-split`, `descan-trim`, `descan-crop`, `descan-rename`,
-`descan-montage`, and `descan-timeline` commands, plus a unified `descan <command>` dispatcher
-(`descan --version`, `descan --help`). Python 3.14 (see `.python-version`); the
+`descan-montage`, `descan-timeline` and `descan-fetch-models` commands, plus a
+unified `descan <command>` dispatcher
+(`descan --version`, `descan --help`). Python 3.12 or later; the
 YuNet model ships inside the package. `descan-rename` and `descan-timeline` also
 need the `exiftool` system package on PATH.
 
@@ -92,7 +93,8 @@ suffixes (`_pNN`), sheet markers (`2x/3x`), and trailing `_1` are stripped, so
 `1994-XX-XX`) and sort after exact dates. Undated files use `--fallback-date`
 (or `XXXX-XX-XX`) and are reported. Re-running is idempotent and re-sequences
 after adds or deletes; a date found only in the filename is kept but reported as
-unverified. HEIC/HEIF files are renamed too (the other commands skip them).
+unverified. HEIC/HEIF files are renamed too (`descan-timeline` also reads them; the other
+commands skip them).
 `seqNNN` widens past 999 photos; older `_pNNN__` prefixes are converted.
 
 No file is ever overwritten. If a rename is interrupted, `descan-rename ~/Out
@@ -105,6 +107,8 @@ time (not checked on Windows).
 ```bash
 descan-timeline scan ~/Photos        # index dates and thumbnails; re-run to update
 descan-timeline link ~/Photos ~/Scans    # optional: find each crop's scan
+descan-fetch-models                      # once, before the next command
+descan-timeline stamps ~/Photos          # optional: read dates printed on photos
 descan-timeline report ~/Photos --open   # contact sheets
 descan-timeline review ~/Photos          # decide dates in a browser
 descan-timeline export ~/Photos          # save decisions as plan.json
@@ -117,12 +121,18 @@ recognised by their image data, so renaming or editing metadata is fine.
 Interrupted scans resume. Needs `exiftool`. If you move the photo folder, run `scan`
 once with `--moved-from OLD` to keep its index and decisions.
 
-The report sorts photos into camera dates, dates found only in a sidecar, dates to
-check (conflicts, scanner dates, reset clocks), and undated.
+The report sorts photos into camera dates, dates found only in a sidecar,
+dates printed on the photo, dates to check (conflicts, scanner dates, reset clocks),
+and undated.
 
 `link` finds crops in the original scans by exact pixels, even if renamed, trimmed
 or rotated (not if edited or saved as JPEG). Review can then show one scan at a
 time, and dates copied from the scan file are flagged.
+
+`stamps` reads printed dates (`'94 8 28`, `28/08/1994`, `AUG 94`) on your machine,
+with OCR models that `descan-fetch-models` downloads once (31 MB). It misses some and
+misreads a few, so review shows each reading beside a picture of the print, and offers
+both dates when `3 4 '94` could be March or April. Nothing is approved for you.
 
 In review, select photos (Shift for a run) and set a date or range (`1994`,
 `1994-08`, `1993/1996`), use the suggested date, mark it unknown, or place them
@@ -146,6 +156,7 @@ the name behind them.
 pip install -e ".[dev]"
 pre-commit install           # optional: run ruff on every commit
 ./scripts/gate.sh            # ruff format --check + ruff check (run before pushing)
+descan-fetch-models          # optional: without it, OCR tests are skipped
 pytest                       # tests
 ```
 
@@ -159,6 +170,10 @@ Face detection uses the YuNet model
 [opencv_zoo](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet),
 MIT licensed, copyright Shiqi Yu (full text in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+
+`stamps` downloads the PP-OCRv6 models from
+[PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR), converted by
+[RapidOCR](https://github.com/RapidAI/RapidOCR), Apache 2.0 licensed.
 
 ## Use at your own risk
 

@@ -39,6 +39,7 @@ button.primary, #groups [aria-pressed="true"] { background: var(--accent);
 .pick { display: block; width: 100%; height: 170px; padding: 0; border: 0;
   background: none; }
 .pick img { width: 100%; height: 100%; object-fit: contain; }
+.stamp { display: block; width: 100%; height: 44px; object-fit: contain; }
 .date { display: block; font-size: 15px; font-weight: 650; margin-top: 6px; }
 .decided { color: var(--done); }
 .reason { color: var(--warn); }
@@ -217,8 +218,22 @@ function card(photo, index) {
     pick.append(image);
   } else pick.textContent = "No preview";
   pick.addEventListener("click", event => choose(index, event.shiftKey));
+  if (photo.stamp) {
+    const stamp = element("img", "stamp");
+    stamp.loading = "lazy"; stamp.alt = "Printed date, read as " + photo.stamp;
+    stamp.src = "stamp/" + encodeURIComponent(photo.id);
+    node.append(stamp);
+  }
   const [text, style] = photoDate(photo);
-  node.append(pick, element("span", style, text), element("div", "", photo.name));
+  node.prepend(pick);
+  node.append(element("span", style, text), element("div", "", photo.name));
+  if (!photo.status) for (const option of photo.options) {
+    const button = element("button", "view", option);
+    button.title = "Set this date";
+    button.addEventListener("click",
+      () => decide({ action: "date", ids: [photo.id], date: option }));
+    node.append(button, " ");
+  }
   if (photo.after) node.append(element("div", "decided", "After " + photo.after));
   if (photo.status === "deferred") node.append(element("div", "muted", "Decide later"));
   if (photo.camera) node.append(element("div", "muted", photo.camera));

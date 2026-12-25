@@ -13,6 +13,8 @@ project follows [Semantic Versioning](https://semver.org/).
 - `descan-timeline report`: HTML contact sheets grouped by how far each date can
   be trusted.
 - `descan-timeline link`: find which scan each crop was cut from.
+- `descan-timeline stamps`: read dates printed on photos (OCR).
+- `descan-fetch-models`: download the models that are too large to ship.
 - `descan-timeline review` and `export`: decide dates, ranges and placements in a
   local browser page and save them as a plan file.
 - `descan-rename --timeline PLAN`: use the plan's dates and placements.

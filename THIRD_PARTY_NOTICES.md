@@ -28,3 +28,12 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## PP-OCRv6 character table
+
+`src/descan/assets/ppocr_ascii.json` is the ASCII part of the character list in the
+PP-OCRv6 recognition model, from
+[PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR), copyright PaddlePaddle
+Authors, licensed under the
+[Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0). The models
+themselves aren't distributed with descan.
