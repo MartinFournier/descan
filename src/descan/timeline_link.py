@@ -9,6 +9,7 @@ trims don't matter; edited or JPEG-recompressed crops won't match.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import sqlite3
@@ -25,7 +26,7 @@ from tqdm import tqdm
 from descan.imageio import SUPPORTED_EXTENSIONS, find_input_files, read_image
 from descan.orient import rotate_right_angle
 from descan.rename_photos import read_dates
-from descan.timeline_scan import is_utf8
+from descan.timeline_scan import file_stamp, is_utf8
 
 STRIP = 32  # pixels; a power of two
 MIN_CONTRAST = 3.0  # flatter strips would match blank paper everywhere
@@ -94,11 +95,12 @@ def best_strip(image: np.ndarray) -> tuple[int, int] | None:
     return int(column) * STRIP, int(rows[row])
 
 
-def crop_strips(photo_id: str, path: Path) -> list[tuple[int, Strip]]:
+def crop_strips(photo_id: str, path: Path) -> list[tuple[int, Strip]] | None:
+    """What to look for, if anything; None when the crop can't be read."""
     try:
         crop = read_image(path)
     except (OSError, ValueError):
-        return []
+        return None
     found = []
     for turns in range(4):
         original = rotate_right_angle(crop, -turns)
@@ -163,20 +165,74 @@ def confirm(scan: np.ndarray, strip: Strip, x: int, y: int) -> bool:
     return np.array_equal(scan[y : y + strip.height, x : x + strip.width], crop)
 
 
+def _number_crops(db: sqlite3.Connection, crops: list[str]) -> dict[str, int]:
+    """Number crops in the order they came. One that was away counts as new."""
+    known = dict(db.execute("SELECT photo_id, number FROM link_crop"))
+    gone = known.keys() - set(crops)
+    db.executemany("DELETE FROM link_crop WHERE photo_id = ?", [(x,) for x in gone])
+    db.executemany(
+        "INSERT INTO link_crop (photo_id) VALUES (?)",
+        [(crop,) for crop in crops if crop not in known],
+    )
+    return dict(db.execute("SELECT photo_id, number FROM link_crop"))
+
+
+def _linked(db: sqlite3.Connection) -> set[str]:
+    """Crops with a scan that is still there."""
+    rows = db.execute("SELECT photo_id, scan FROM link").fetchall()
+    there = {scan for scan in {row["scan"] for row in rows} if Path(scan).exists()}
+    return {row["photo_id"] for row in rows if row["scan"] in there}
+
+
+def _drop_missing_scans(db: sqlite3.Connection, scans_directory: Path) -> None:
+    """
+    Forget scans that are gone, where the crop has another.
+
+    Only those deleted from the folder just searched, and those that moved: a drive
+    that isn't connected doesn't make another scan the right one.
+    """
+    found: dict[str, list[sqlite3.Row]] = defaultdict(list)
+    for row in db.execute("SELECT photo_id, scan, digest FROM link"):
+        found[row["photo_id"]].append(row)
+    paths = {row["scan"] for rows in found.values() for row in rows}
+    there = {path for path in paths if Path(path).exists()}
+    dropped = []
+    for photo_id, rows in found.items():
+        kept = {row["digest"] for row in rows if row["scan"] in there}
+        dropped += [
+            (photo_id, row["scan"])
+            for row in rows
+            if kept
+            and row["scan"] not in there
+            and (
+                row["digest"] is None
+                or row["digest"] in kept
+                or Path(row["scan"]).is_relative_to(scans_directory)
+            )
+        ]
+    db.executemany("DELETE FROM link WHERE photo_id = ? AND scan = ?", dropped)
+    # Searched again if they come back.
+    db.executemany(
+        "DELETE FROM link_scan WHERE path = ?", {(scan,) for _, scan in dropped}
+    )
+
+
 def link(db: sqlite3.Connection, scans_directory: Path) -> dict[str, int]:
-    """Link crops that have no scan, or whose scan is gone. Commits per scan."""
-    known = db.execute("SELECT photo_id, scan FROM link").fetchall()
-    done = {row["photo_id"] for row in known if Path(row["scan"]).exists()}
-    waiting = db.execute(
+    """
+    Find every scan each crop fits. Commits per scan, so it can be resumed.
+
+    Only what is new is searched: new crops in all scans, and all crops in new scans.
+    """
+    rows = db.execute(
         "SELECT photo_id, MIN(path) AS path FROM file "
         "GROUP BY photo_id HAVING MAX(has_exposure) = 0 ORDER BY path"
     ).fetchall()
-    crops = [
-        (row["photo_id"], Path(row["path"]))
-        for row in waiting
-        if row["photo_id"] not in done
-        and Path(row["path"]).suffix.lower() in SUPPORTED_EXTENSIONS
-    ]
+    crops = {
+        row["photo_id"]: Path(row["path"])
+        for row in rows
+        if Path(row["path"]).suffix.lower() in SUPPORTED_EXTENSIONS
+    }
+    before = _linked(db)
     scans = []
     for scan in find_input_files(scans_directory, True):
         if is_utf8(scan):
@@ -187,59 +243,122 @@ def link(db: sqlite3.Connection, scans_directory: Path) -> dict[str, int]:
                 "%s: left out (its name isn't valid UTF-8, so give it another name)",
                 name,
             )
+    with db:
+        numbers = _number_crops(db, list(crops))
+    last = max(numbers.values(), default=0)
+    searched = {
+        row["path"]: (row["stamp"], row["upto"])
+        for row in db.execute("SELECT * FROM link_scan")
+    }
+    waiting: list[tuple[Path, str, int]] = []  # scan, its stamp, crops done
+    for scan in scans:
+        try:
+            stamp = file_stamp(scan, None)
+        except OSError as error:
+            logging.warning("%s: %s", scan.name, error)
+            continue
+        known, upto = searched.get(str(scan), ("", 0))
+        upto = upto if known == stamp else 0
+        if not upto or upto < last:
+            waiting.append((scan, stamp, upto))
+    unfinished = f"linking {scans_directory}"
     quiet = not sys.stderr.isatty()
     workers = min(8, os.cpu_count() or 1)  # large scans take a lot of memory
-    linked = 0
 
     pool = ThreadPoolExecutor(max_workers=workers)
     try:
-        read = pool.map(lambda crop: crop_strips(*crop), crops)
-        strips = [
-            strip
-            for found in tqdm(read, total=len(crops), unit="crop", disable=quiet)
-            for strip in found
-        ]
-        if strips:
-            table = StripTable(strips)
-            dates = read_dates([scan.resolve() for scan in scans])
+        if waiting:
+            with db:
+                db.execute("INSERT OR REPLACE INTO meta VALUES (?, '1')", (unfinished,))
+        needed = min((upto for *_, upto in waiting), default=last)
+        reading = [item for item in crops.items() if numbers[item[0]] > needed]
+        strips: list[tuple[int, Strip]] = []
+        unread = []
+        for (photo_id, _), found in zip(
+            reading,
+            tqdm(
+                pool.map(lambda crop: crop_strips(*crop), reading),
+                total=len(reading),
+                unit="crop",
+                disable=quiet,
+            ),
+            strict=True,
+        ):
+            if found is None:
+                unread.append((photo_id,))
+            else:
+                strips += found
+        with db:  # they get a new number, so that they are tried again
+            db.executemany("DELETE FROM link_crop WHERE photo_id = ?", unread)
+        tables = {
+            done: StripTable([s for s in strips if numbers[s[1].photo_id] > done])
+            for done in {upto for *_, upto in waiting}
+        }
+        dates = read_dates([scan.resolve() for scan, *_ in waiting]) if strips else {}
 
-            def search(path: Path) -> list[Link]:
-                try:
-                    return table.search(read_image(path))
-                except (OSError, ValueError) as error:
-                    logging.warning("%s: %s", path.name, error)
-                    return []
+        def search(item: tuple[Path, str, int]) -> tuple[list[Link], str | None] | None:
+            path, _, done = item
+            if not tables[done].strips:
+                return [], None
+            try:
+                image = read_image(path)
+            except (OSError, ValueError) as error:
+                logging.warning("%s: %s", path.name, error)
+                return None
+            links = tables[done].search(image)
+            if not links:
+                return [], None
+            digest = hashlib.sha256(str(image.shape).encode())
+            digest.update(np.ascontiguousarray(image).data)
+            return links, digest.hexdigest()
 
-            # In scan order, so a crop found in two scans always gets the first.
-            results = zip(scans, pool.map(search, scans), strict=True)
-            for path, links in tqdm(
-                results, total=len(scans), unit="scan", disable=quiet
-            ):
-                with db:
-                    for item in links:
-                        if item.photo_id in done:
-                            continue
-                        done.add(item.photo_id)
-                        linked += 1
-                        db.execute(
-                            "INSERT OR REPLACE INTO link "
-                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                            (
-                                item.photo_id,
-                                str(path),
-                                dates.get(path.resolve()),
-                                item.x,
-                                item.y,
-                                item.width,
-                                item.height,
-                                item.turns,
-                            ),
+        results = zip(waiting, pool.map(search, waiting), strict=True)
+        for (path, stamp, done), result in tqdm(
+            results, total=len(waiting), unit="scan", disable=quiet
+        ):
+            if result is None:
+                continue
+            links, digest = result
+            with db:
+                if not done:  # a new scan, or another picture in its place
+                    db.execute("DELETE FROM link WHERE scan = ?", (str(path),))
+                db.executemany(
+                    "INSERT OR REPLACE INTO link VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    [
+                        (
+                            item.photo_id,
+                            str(path),
+                            dates.get(path.resolve()),
+                            item.x,
+                            item.y,
+                            item.width,
+                            item.height,
+                            item.turns,
+                            digest,
                         )
+                        for item in links
+                    ],
+                )
+                db.execute(
+                    "INSERT OR REPLACE INTO link_scan VALUES (?, ?, ?)",
+                    (str(path), stamp, last),
+                )
     finally:
         pool.shutdown(cancel_futures=True)
+    with db:
+        if scans:
+            _drop_missing_scans(db, scans_directory)
+        db.execute("DELETE FROM meta WHERE key IN ('linking', ?)", (unfinished,))
+    for (key,) in db.execute("SELECT key FROM meta WHERE key LIKE 'linking %'"):
+        logging.warning(
+            "No photo's scan counts as known until link has finished with %s too",
+            key.partition(" ")[2],
+        )
+    fits = dict(db.execute("SELECT photo_id, COUNT(*) FROM link GROUP BY photo_id"))
     return {
-        "linked": linked,
-        "missing": len(crops) - linked,
+        "linked": len(crops.keys() & _linked(db) - before),
+        "missing": len(crops.keys() - fits.keys()),
+        "unclear": sum(fits.get(photo_id, 0) > 1 for photo_id in crops),
         "scans": len(scans),
-        "total": db.execute("SELECT COUNT(*) FROM link").fetchone()[0],
+        "total": len(fits),
     }

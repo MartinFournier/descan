@@ -16,7 +16,7 @@ from pathlib import Path
 from descan.dates import parse_date
 
 INDEX_NAME = "index.sqlite"
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 # Photos are keyed by a hash of their pixels' encoded data, so renames and
 # metadata edits keep their identity. Observations are what files say and are
@@ -162,6 +162,37 @@ CREATE TABLE became (
 AGES = "ALTER TABLE face ADD COLUMN ages BLOB;"
 # The word approved for the photo's file name.
 TAGS = "ALTER TABLE decision ADD COLUMN tag TEXT;"
+# Every scan a crop fits, not only the first: one row means that it is known. ``digest``
+# is of the scan's pixels, so that a moved scan isn't taken for a second one.
+# A scan was searched for the crops numbered up to ``upto``; numbers aren't reused.
+# ``meta`` has "linking" and the folder until the search of its scans is complete.
+CANDIDATES = """
+ALTER TABLE link RENAME TO first_link;
+CREATE TABLE link (
+    photo_id TEXT NOT NULL,
+    scan TEXT NOT NULL,
+    scan_date TEXT,
+    x INTEGER NOT NULL,
+    y INTEGER NOT NULL,
+    width INTEGER NOT NULL,
+    height INTEGER NOT NULL,
+    turns INTEGER NOT NULL,
+    digest TEXT,
+    PRIMARY KEY (photo_id, scan)
+);
+INSERT INTO link SELECT *, NULL FROM first_link;
+INSERT INTO meta SELECT 'linking', '1' WHERE EXISTS (SELECT 1 FROM first_link);
+DROP TABLE first_link;
+CREATE TABLE link_crop (
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
+    photo_id TEXT NOT NULL UNIQUE
+);
+CREATE TABLE link_scan (
+    path TEXT PRIMARY KEY,
+    stamp TEXT NOT NULL,
+    upto INTEGER NOT NULL
+);
+"""
 # From version N to N + 1.
 UPGRADES = {
     0: SCHEMA,
@@ -175,6 +206,7 @@ UPGRADES = {
     8: SIDECARS,
     9: AGES,
     10: TAGS,
+    11: CANDIDATES,
 }
 
 
@@ -295,6 +327,17 @@ def open_index(
             f"BEGIN; {UPGRADES[step]} PRAGMA user_version = {step + 1}; COMMIT;"
         )
     return db
+
+
+def known_scans(db: sqlite3.Connection) -> dict[str, str]:
+    """The scan of each crop that fits only one, once all were searched."""
+    if db.execute("SELECT 1 FROM meta WHERE key LIKE 'linking%'").fetchone():
+        return {}
+    return dict(
+        db.execute(
+            "SELECT photo_id, MIN(scan) FROM link GROUP BY photo_id HAVING COUNT(*) = 1"
+        )
+    )
 
 
 @dataclass

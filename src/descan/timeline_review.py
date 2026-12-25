@@ -396,7 +396,8 @@ class Review:
                 f"{e.source} {e.tag}: {e.raw}"
                 for e in photo.evidence
                 if e.kind != "filesystem"
-            ],
+            ]
+            + [f"maybe cut from {path}" for path in photo.maybe_scans],
         }
 
     def listing(self, query: Mapping[str, str]) -> dict:

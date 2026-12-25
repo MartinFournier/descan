@@ -83,6 +83,9 @@ def card(photo: Photo, assessment: Assessment, directory: Path, output: Path) ->
         parts.append(f'<div class="muted">{escape(photo.camera)}</div>')
     if photo.scan:
         parts.append(f'<div class="muted">From {escape(photo.scan.name)}</div>')
+    if photo.maybe_scans:
+        names = ", ".join(path.name for path in photo.maybe_scans)
+        parts.append(f'<div class="muted">Maybe from {escape(names)}</div>')
     parts += [
         f'<div class="reason">{escape(text)}</div>' for text in assessment.reasons
     ]

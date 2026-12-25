@@ -18,6 +18,7 @@ from pathlib import Path
 from descan.dates import DateRange, format_range
 from descan.timeline_events import approved_date
 from descan.timeline_evidence import Assessment
+from descan.timeline_index import known_scans
 from descan.timeline_plan import Decision
 
 SAME_SIZE = 0.03  # crops of one print size differ by a few pixels
@@ -58,10 +59,13 @@ def _follows(before: Path, after: Path) -> bool:
 
 def load_batches(db: sqlite3.Connection) -> list[Batch]:
     folders: dict[Path, dict[Path, list[sqlite3.Row]]] = defaultdict(dict)
+    known = known_scans(db)
     for row in db.execute(
         "SELECT photo_id, scan, width, height FROM link "
         "WHERE photo_id IN (SELECT photo_id FROM file) ORDER BY scan, y, x"
     ):
+        if known.get(row["photo_id"]) != row["scan"]:
+            continue
         scan = Path(row["scan"])
         folders[scan.parent].setdefault(scan, []).append(row)
     batches: list[Batch] = []
