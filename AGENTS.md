@@ -123,8 +123,14 @@ Visual. `descan-split <scans> <out> --dry-run --debug`, then `descan-montage
 <out>/debug` to tile the `*_detections.png` overlays into one grid and look —
 faster than logs. Log sanity: max `faces=` small; spread of `orientation +N`.
 
+Timeline rules: run `python tests/synthetic.py` before and after a change. Its photos
+have known dates and made-up faults, so it shows what got better or worse, not how
+good review is on real photos. It doesn't cover OCR, picture matching or faces.
+
 ## Known gaps
 
+- Dates approved in bulk hide a wrong camera clock: nothing is offered for photos that
+  have a date, and those dates count against a correction.
 - Two genuinely touching prints can merge into one box.
 - Very light / low-detail prints under-detect; lower `--min-area`.
 - Not 100%; expect a small manual pass.
