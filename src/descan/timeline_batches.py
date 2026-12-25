@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -97,13 +98,11 @@ def batch_dates(
     """Dates between those of the nearest dated prints on either side."""
     results = {}
     for batch in batches:
-        dated = [
-            (place, photo_id, span)
-            for photo_id, place in batch.pages.items()
-            if (span := approved_date(decisions, photo_id))
-        ]
-        if len(dated) < 2:
-            continue
+        dated: dict[int, list[DateRange]] = defaultdict(list)
+        for photo_id, place in batch.pages.items():
+            if span := approved_date(decisions, photo_id):
+                dated[place].append(span)
+        places = sorted(dated)  # a batch can hold thousands, so look these up
         for photo_id, place in batch.pages.items():
             known = assessments.get(photo_id)
             if (
@@ -112,15 +111,14 @@ def batch_dates(
                 or decisions.get(photo_id, Decision()).decided
             ):
                 continue
-            before = max((item[0] for item in dated if item[0] < place), default=None)
-            after = min((item[0] for item in dated if item[0] > place), default=None)
-            places = {before, place, after}
-            near = {i[1]: i[2] for i in dated if i[0] in places}
-            here = any(item[0] == place for item in dated)  # on the same scan
-            if not here and None in places:
+            first, last = bisect_left(places, place), bisect_right(places, place)
+            here = first < last  # one on the same scan
+            if not here and not 0 < first < len(places):
                 continue
-            earliest = min(span.earliest for span in near.values())
-            latest = max(span.latest for span in near.values())
+            around = places[max(0, first - 1) : last + 1]
+            near = [span for other in around for span in dated[other]]
+            earliest = min(span.earliest for span in near)
+            latest = max(span.latest for span in near)
             if len(near) < 2 or latest - earliest > timedelta(days=MAX_DAYS):
                 continue
             results[photo_id] = Assessment(
