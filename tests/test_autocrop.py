@@ -1,4 +1,8 @@
+import sys
+
+import cv2
 import numpy as np
+import pytest
 
 from descan import autocrop_review
 
@@ -18,3 +22,42 @@ def test_trim_box_peels_white_side():
 def test_trim_box_all_lid_is_noop():
     image = np.full((50, 50, 3), 255, np.uint8)
     assert autocrop_review.trim_box(image, 225.0, 0.9, 0.0) == (0, 0, 50, 50)
+
+
+@pytest.fixture
+def trim(monkeypatch):
+    """Run the command, answering every crop with the same key."""
+
+    def run(key, *args):
+        monkeypatch.setattr(cv2, "waitKey", lambda *_: ord(key))
+        for name in ("namedWindow", "imshow", "destroyAllWindows"):
+            monkeypatch.setattr(cv2, name, lambda *_: None)
+        monkeypatch.setattr(cv2, "getWindowProperty", lambda *_: 1)
+        monkeypatch.setattr(sys, "argv", ["descan-trim", *map(str, args)])
+        return autocrop_review.main()
+
+    return run
+
+
+def write_crop(path, shade=30):
+    """A crop with a wide white margin."""
+    image = np.full((400, 400, 3), 250, np.uint8)
+    image[100:300, 100:300] = shade
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(path), image)
+    return path.read_bytes()
+
+
+def test_flagged_crops_never_overwrite_each_other(tmp_path, trim, caplog):
+    first = write_crop(tmp_path / "a/x_p01.png", 30)
+    second = write_crop(tmp_path / "b/x_p01.png", 90)
+    flagged = tmp_path / "to-split/x_p01.png"
+    assert trim("f", tmp_path, "--recursive") == 1
+    assert flagged.read_bytes() == first
+    assert (tmp_path / "b/x_p01.png").read_bytes() == second
+    assert "b/x_p01.png left in place" in caplog.text
+    flagged.unlink()  # re-split
+    assert trim("f", tmp_path, "--recursive") == 0
+    assert flagged.read_bytes() == second
+    assert trim("f", tmp_path, "--recursive") == 0  # already there
+    assert flagged.read_bytes() == second

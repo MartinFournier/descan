@@ -34,6 +34,7 @@ import numpy as np
 
 from descan.cliargs import add_png_compression, add_recursive
 from descan.imageio import SUPPORTED_EXTENSIONS, find_input_files, read_image, write_png
+from descan.safe_rename import RenameError, rename_new
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -221,16 +222,29 @@ def main() -> int:
         base = input_path if input_path.is_dir() else input_path.parent
         to_split = base / "to-split"
         to_split.mkdir(exist_ok=True)
+        left = 0
         for path in flagged:
-            path.rename(to_split / path.name)
+            if path.parent == to_split:
+                continue
+            try:
+                rename_new(path, to_split / path.name)
+            except FileExistsError:
+                logging.error("%s left in place: to-split has one of that name", path)
+                left += 1
+            except (OSError, RenameError) as error:
+                logging.error("%s left in place: %s", path, error)
+                left += 1
         logging.info(
-            "Moved %d flagged crop(s) to %s. Re-split them with:\n"
+            "%d flagged crop(s) in %s. Re-split them with:\n"
             "  manualcrop.py %s %s --replace",
-            len(flagged),
+            len(flagged) - left,
             to_split,
             to_split,
             base,
         )
+        if left:
+            logging.error("Then run this again to flag the %d left in place.", left)
+            return 1
 
     return 0
 

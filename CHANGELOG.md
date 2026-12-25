@@ -70,6 +70,8 @@ project follows [Semantic Versioning](https://semver.org/).
   (`beach_party_p01.png` when splitting `beach.png`), or that came from another file of
   the same name. It now keeps every crop and numbers new ones after them. `--overwrite`
   refuses files of the same name in several folders.
+- `descan-trim` overwrote a flagged crop in `to-split/` with another of the same name.
+  The second now stays where it is.
 - `descan-crop` skipped boxes drawn on a scan with `[` in its name if it had crops.
 
 ## [0.1.0] - 2026-07-28
