@@ -20,10 +20,12 @@ GROUPS = {
     "event": "Same event or scene",
     "face": "Dated by a face",
     "clock": "Camera clock corrections",
+    "name": "Dated by a file or folder name",
     "check": "Dates to check",
     "undated": "No date",
 }
-GUESSES = ("event", "clock", "face")  # groups whose dates come from other photos
+# Groups whose dates come from other photos or from names. They prove nothing.
+GUESSES = ("event", "clock", "face", "name")
 CLAIMS = ("capture", "digitized", "filename")  # kinds that can date a photo
 SCANNER = re.compile(
     r"scan|perfection|expression \d|opticfilm|coolscan|v[5-8]\d\d photo", re.IGNORECASE
@@ -61,6 +63,7 @@ class Assessment:
     options: list[str] = field(default_factory=list)  # to choose between
     trusted: bool = False  # the photo's own date is good; never borrow another
     conflict: bool = False  # a guess that contradicts the photo
+    own: list[str] = field(default_factory=list)  # trusted dates it carries itself
 
 
 def load_photos(db: sqlite3.Connection) -> list[Photo]:
@@ -137,6 +140,7 @@ def with_guess(known: Assessment, guess: Assessment) -> Assessment:
         [*guess.reasons, *known.reasons],
         list(dict.fromkeys(day for day in days if day)),
         trusted=known.trusted,
+        own=known.own,
     )
 
 
@@ -167,6 +171,7 @@ def assess(photo: Photo, today: date) -> Assessment:
             [*metadata.reasons, f"{printed}, which differs"],
             photo.stamp_dates,
             trusted=True,
+            own=[*metadata.own, *photo.stamp_dates],
         )
     # Agreement with any doubtful file date settles an ambiguous stamp.
     options = agreeing or photo.stamp_dates
@@ -186,15 +191,17 @@ def assess(photo: Photo, today: date) -> Assessment:
         reasons,
         photo.stamp_dates,
         trusted=True,
+        own=photo.stamp_dates,
     )
 
 
 def _assess_metadata(photo: Photo, today: date) -> Assessment:
     claims = _claims(photo)
     if not claims:
-        named = [e.date for e in photo.evidence if e.kind == "filename"]
+        named = [e.date for e in photo.evidence if e.kind == "filename" and e.date]
         if named:
-            return Assessment("check", named[0], ["Date found only in the filename"])
+            reason = "Date found only in the filename, which may be wrong"
+            return Assessment("name", None, [reason], [named[0]])
         return Assessment("undated", None, [])
 
     reasons = []
@@ -227,10 +234,12 @@ def _assess_metadata(photo: Photo, today: date) -> Assessment:
 
     if not reasons and not photo.has_exposure:
         if all(e.source == "sidecar" for e in claims):
-            return Assessment(
-                "sidecar", best.date, ["Not in the image itself"], trusted=True
-            )
+            return _good("sidecar", best.date, ["Not in the image itself"])
         reasons.append("No camera settings recorded: may be a scan or edit date")
     if reasons:
         return Assessment("check", best.date, reasons)
-    return Assessment("camera", best.date, [], trusted=True)
+    return _good("camera", best.date, [])
+
+
+def _good(group: str, day: str | None, reasons: list[str]) -> Assessment:
+    return Assessment(group, day, reasons, trusted=True, own=[day] if day else [])

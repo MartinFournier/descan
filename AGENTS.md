@@ -45,7 +45,9 @@ Core split into small modules (the split pipeline is `imageio` -> `detect` ->
   `stamps.py` + `timeline_stamps.py` (printed-date OCR),
   `models.py` (`descan-fetch-models`; large networks are never committed),
   `timeline_events.py` (same scene, events), `timeline_faces.py` (one person's faces),
-  `timeline_clock.py` (camera clock corrections), `timeline_report.py` (HTML),
+  `timeline_clock.py` (camera clock corrections),
+  `timeline_names.py` (dates in file and folder names: offered, never trusted),
+  `timeline_report.py` (HTML),
   `timeline_plan.py` (decisions, plan file), `timeline_review.py` (local server).
   Must never write to photos or sidecars.
 - `exiftool.py` — the only way to call exiftool: file names can't become options.

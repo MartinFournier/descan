@@ -251,12 +251,12 @@ def run_faces(directory: Path) -> int:
     return 0
 
 
-def run_report(directory: Path, open_browser: bool) -> int:
+def run_report(photos: Path, directory: Path, open_browser: bool) -> int:
     from descan.timeline_report import write_report
 
     db = open_index(directory)
     try:
-        first = write_report(db, directory, date.today())
+        first = write_report(db, directory, photos, date.today())
     finally:
         db.close()
     logging.info("Report: %s", first)
@@ -331,7 +331,7 @@ def main() -> int:
         if args.command == "events":
             return run_events(directory)
         if args.command == "report":
-            return run_report(directory, args.open)
+            return run_report(photos, directory, args.open)
         if args.command == "review":
             return run_review(photos, directory, args.port, not args.no_open)
         if args.command == "export":

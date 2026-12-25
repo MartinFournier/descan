@@ -20,6 +20,8 @@ project follows [Semantic Versioning](https://semver.org/).
 - `descan-timeline review` and `export`: decide dates, ranges and placements in a
   local browser page and save them as a plan file.
 - `descan-timeline review`: suggests corrections for cameras with a wrong clock.
+- `descan-timeline review` and `report`: offer dates found in file and folder names
+  (`Noël 1994`, `été 89`).
 - `descan-rename --timeline PLAN`: use the plan's dates and placements.
 
 ### Changed

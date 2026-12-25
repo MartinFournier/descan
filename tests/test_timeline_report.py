@@ -98,7 +98,7 @@ def test_report_escapes_pages_and_drops_stale_files(index, monkeypatch):
                 observations=[date_claim],
             ),
         )
-    first = write_report(db, directory, TODAY)
+    first = write_report(db, directory, Path("/photos"), TODAY)
     report = first.parent
     assert (report / "check-2.html").exists()
     text = (report / "check-1.html").read_text()
@@ -108,7 +108,7 @@ def test_report_escapes_pages_and_drops_stale_files(index, monkeypatch):
     assert "1994 &lt;i&gt;" in text
 
     db.execute("DELETE FROM file")
-    write_report(db, directory, TODAY)
+    write_report(db, directory, Path("/photos"), TODAY)
     assert not (report / "check-2.html").exists()
 
 
