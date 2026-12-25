@@ -227,11 +227,11 @@ function card(photo, index) {
   const [text, style] = photoDate(photo);
   node.prepend(pick);
   node.append(element("span", style, text), element("div", "", photo.name));
-  if (!photo.status) for (const option of photo.options) {
+  if (!photo.status || photo.status === "deferred") for (const option of photo.options) {
     const button = element("button", "view", option);
     button.title = "Set this date";
     button.addEventListener("click",
-      () => decide({ action: "date", ids: [photo.id], date: option }));
+      () => decide({ action: "date", ids: [photo.id], date: option, offered: true }));
     node.append(button, " ");
   }
   if (photo.after) node.append(element("div", "decided", "After " + photo.after));

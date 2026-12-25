@@ -19,13 +19,15 @@ from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 from descan.dates import format_range, is_plausible, parse_date
-from descan.timeline_evidence import GROUPS, assess, load_photos
+from descan.timeline_clock import clock_corrections
+from descan.timeline_evidence import GROUPS, assess, load_photos, with_guess
 from descan.timeline_index import stamp_path, thumbnail_path
 from descan.timeline_plan import Decision, find_cycle, load_decisions, save_decisions
 from descan.timeline_scan import is_unchanged, render_thumbnail
 
 PAGE_SIZE = 100
 LARGE_SIZE = 1800
+GUESSES = ("clock",)  # groups whose dates come from other photos' decisions
 # Dates that may be approved without being looked at, once they agree.
 BULK_GROUPS = ("camera", "sidecar")
 MAX_BODY = 8_000_000  # every id of a very large collection
@@ -57,8 +59,9 @@ class Review:
         self.today = today = date.today()
         judged = [(photo, assess(photo, today)) for photo in load_photos(db)]
         self.photos = {photo.id: photo for photo, _ in judged}
-        self.assessments = {photo.id: result for photo, result in judged}
+        self.evidence = {photo.id: result for photo, result in judged}
         self.stamps = dict(db.execute("SELECT path, stamp FROM file"))
+        self._reassess()
         self.names = {
             photo.id: (
                 path.relative_to(root) if path.is_relative_to(root) else path
@@ -67,6 +70,13 @@ class Review:
             for path in photo.paths[:1]
         }
 
+    def _reassess(self) -> None:
+        """Add suggestions that follow from the decisions made so far."""
+        self.assessments = dict(self.evidence)
+        clock = clock_corrections(self.photos, self.decisions, self.today)
+        for key, guess in clock.items():
+            self.assessments[key] = with_guess(self.assessments[key], guess)
+
     def _state(self, photo_id: str) -> str:
         decision = self.decisions.get(photo_id, Decision())
         if decision.status == "deferred":
@@ -74,8 +84,7 @@ class Review:
         return "done" if decision.status or decision.after else "open"
 
     def _has_date(self, photo_id: str) -> bool:
-        decision = self.decisions.get(photo_id, Decision())
-        return decision.status in ("dated", "unknown")
+        return self.decisions.get(photo_id, Decision()).decided
 
     def large(self, photo_id: str) -> bytes:
         """The picture, unless another file took its place since the scan."""
@@ -103,7 +112,7 @@ class Review:
         """By decided or suggested date, then keeping each scan's crops together."""
         decision = self.decisions.get(photo_id, Decision())
         suggested = self.assessments[photo_id].suggested
-        shown = decision.date if decision.status in ("dated", "unknown") else suggested
+        shown = decision.date if decision.decided else suggested
         scan = self.photos[photo_id].scan
         return shown or "", str(scan or ""), self.names[photo_id]
 
@@ -188,6 +197,13 @@ class Review:
         if request.get("revision", assumed) != self.revision:
             raise StaleError("The list had changed, so nothing was saved. Try again.")
 
+    def _basis(self, photo_id: str, text: str) -> str | None:
+        """The guess a date on offer comes from; None if the photo itself says it."""
+        shown, own = self.assessments[photo_id], self.evidence[photo_id]
+        if shown.group not in GUESSES or text in (own.suggested, *own.options):
+            return None
+        return shown.group
+
     def _accept(
         self, current: Mapping[str, Decision], shown: Mapping[str, str] | None
     ) -> dict[str, Decision]:
@@ -203,7 +219,7 @@ class Review:
         for key, old in current.items():
             result = self.assessments[key]
             span = parse_date(result.suggested or "")
-            if old.status in ("dated", "unknown") or not span:
+            if old.decided or not span:
                 continue
             if shown is not None and (
                 result.group not in BULK_GROUPS
@@ -212,7 +228,10 @@ class Review:
             ):
                 continue
             if is_plausible(span, self.today):
-                changes[key] = replace(old, status="dated", date=format_range(span))
+                text = format_range(span)
+                changes[key] = replace(
+                    old, status="dated", date=text, basis=self._basis(key, text)
+                )
         if not changes:
             raise ReviewError(
                 "None of these can be approved together. Go through them page by page."
@@ -231,15 +250,21 @@ class Review:
             if not is_plausible(span, self.today):
                 raise ReviewError(f"No photo can be from {request['date']}.")
             text = format_range(span)
+            offered = request.get("offered") is True
             return {
-                key: replace(old, status="dated", date=text)
+                key: replace(
+                    old,
+                    status="dated",
+                    date=text,
+                    basis=self._basis(key, text) if offered else None,
+                )
                 for key, old in current.items()
             }
         if action == "accept":
             return self._accept(current, request.get("filter"))
         if action in ("unknown", "deferred"):
             return {
-                key: replace(old, status=action, date=None)
+                key: replace(old, status=action, date=None, basis=None)
                 for key, old in current.items()
             }
         if action == "clear":
@@ -260,6 +285,7 @@ class Review:
         save_decisions(self.db, changes)
         self.decisions.update(changes)
         self.revision += 1
+        self._reassess()
         return previous
 
     def undo(self, request: dict) -> dict:
