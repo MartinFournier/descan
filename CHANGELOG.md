@@ -5,6 +5,21 @@ project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `descan-rename` could overwrite photos or darktable edits: when run again after an
+  interruption, or when a deleted photo's sidecar was left behind. It now never
+  overwrites a file, undoes a failed run, and refuses to start after an interrupted
+  one until `--recover` has put the files back.
+  Drives that can't guarantee this, such as most NFS shares, are refused.
+- `descan-rename` moves a photo and all its sidecars together, including darktable
+  duplicates (`photo_01.jpg.xmp`), and leaves both files alone when it can't tell
+  which one a sidecar belongs to.
+- `descan-rename` uses the photo's own capture date when its sidecar has none, stops
+  if exiftool is missing, and skips symbolic links.
+- `descan-rename` refuses to run twice at once on the same files, and finds sidecars
+  whose name differs only in case or accent encoding.
+
 ## [0.1.0] - 2026-07-28
 
 Initial release.
