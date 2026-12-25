@@ -11,7 +11,7 @@ import threading
 import unicodedata
 from collections import Counter, defaultdict
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import date
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -60,11 +60,13 @@ from descan.timeline_names import name_dates
 from descan.timeline_plan import (
     ABSENT,
     Decision,
+    clean_tag,
     find_cycle,
     load_decisions,
     save_decisions,
 )
 from descan.timeline_scan import is_unchanged, render_thumbnail
+from descan.timeline_tags import TagOffer, suggest_tag, words
 
 PAGE_SIZE = 100
 LARGE_SIZE = 1800
@@ -100,8 +102,15 @@ class Step:
 class Review:
     """Review state. Evidence is fixed for the session; decisions save at once."""
 
-    def __init__(self, db: sqlite3.Connection, directory: Path, root: Path) -> None:
+    def __init__(
+        self,
+        db: sqlite3.Connection,
+        directory: Path,
+        root: Path,
+        tag_people: bool = False,
+    ) -> None:
         self.db = db
+        self.tag_people = tag_people
         self.directory = directory
         self.lock = threading.Lock()
         self.decisions = load_decisions(db)
@@ -160,6 +169,40 @@ class Review:
         self._add_limits()
         self.helped = count_helped(self.assessments, self.decisions, self.matches)
         self.proposed = propose(self.faces, self.decisions)
+        self._count_tags()
+
+    def _count_tags(self) -> None:
+        events: dict[str, Counter[str]] = defaultdict(Counter)
+        self.tags: set[str] = set()
+        for key in self._decided_here():
+            decision = self.decisions[key]
+            if decision.tag:
+                self.tags.add(decision.tag)
+                if decision.event:
+                    events[decision.event][decision.tag] += 1
+        self.event_tags = {
+            event: min(tags, key=lambda tag: (-tags[tag], tag))
+            for event, tags in events.items()
+        }
+        people = (life.name for life in self.lives.values() if life.kind == "person")
+        self.hidden = None if self.tag_people else set().union(*map(words, people))
+
+    def _tag_offer(self, photo_id: str) -> TagOffer | None:
+        decision = self.decisions.get(photo_id, Decision())
+        if decision.tag:
+            return None
+        return suggest_tag(
+            self._lives_of(photo_id),
+            self.event_tags.get(decision.event or ""),
+            self.folders[photo_id],
+            self.today,
+            self.hidden,
+        )
+
+    def _tagged(self, photo_id: str, wanted: str) -> bool:
+        if self.decisions.get(photo_id, Decision()).tag:
+            return False
+        return wanted == "no" or self._tag_offer(photo_id) is not None
 
     def _by_age(self) -> dict[str, Assessment]:
         person = next((x for x in self.lives.values() if x.followed), None)
@@ -277,6 +320,7 @@ class Review:
         scan, person = query.get("scan", ""), query.get("person", "")
         life, event = query.get("life", ""), query.get("event", "")
         folder, batch = query.get("folder", ""), query.get("batch", "")
+        tag, tagged = query.get("tag", ""), query.get("tagged", "")
         found = [
             photo_id
             for photo_id, photo in self.photos.items()
@@ -290,6 +334,8 @@ class Review:
             and (not text or text in _folded(self.names[photo_id]))
             and (not person or self._person(photo_id) == person)
             and (not life or any(x.id == life for x in self._lives_of(photo_id)))
+            and (not tag or self.decisions.get(photo_id, Decision()).tag == tag)
+            and (not tagged or self._tagged(photo_id, tagged))
         ]
         if person == "maybe":
             return sorted(found, key=lambda key: (-self.proposed[key][0], key))
@@ -318,6 +364,7 @@ class Review:
     def _describe(self, photo_id: str) -> dict:
         photo, result = self.photos[photo_id], self.assessments[photo_id]
         decision = self.decisions.get(photo_id, Decision())
+        offer = self._tag_offer(photo_id)
         return {
             "id": photo_id,
             "name": self.names[photo_id],
@@ -336,6 +383,8 @@ class Review:
             "batch": self.batch_of.get(photo_id),
             "life": [life.name for life in self._lives_of(photo_id)],
             "offers": self._offers(photo_id),
+            "tag": decision.tag,
+            "tagOffer": asdict(offer) if offer else None,
             "helps": self.helped.get(photo_id, 0),
             "faces": self.face_counts[photo_id],
             "person": decision.person,
@@ -379,6 +428,7 @@ class Review:
                 "faces": len(self.faces.owners),
                 "canUndo": bool(self.history),
                 "lives": self._list_lives(),
+                "tags": sorted(self.tags, key=_folded),
                 "photos": [self._describe(p) for p in found[start : start + PAGE_SIZE]],
             }
 
@@ -543,6 +593,26 @@ class Review:
             )
         return changes
 
+    def _accept_tags(
+        self, current: Mapping[str, Decision], unseen: bool
+    ) -> dict[str, Decision]:
+        """Approve suggested tags; those from folders only if they were on screen."""
+        if not unseen and len(current) > PAGE_SIZE:
+            raise ReviewError("Approve one page at a time.")
+        changes = {
+            key: replace(old, tag=offer.tag)
+            for key, old in current.items()
+            if (offer := self._tag_offer(key)) and (offer.sure or not unseen)
+        }
+        if not changes:
+            raise ReviewError(
+                "None of these can be approved together. Tags from folder names are "
+                "approved page by page."
+                if unseen
+                else "These already have a tag, or have none suggested."
+            )
+        return changes
+
     def _changes(self, request: dict, ids: list[str]) -> dict[str, Decision]:
         action = request.get("action")
         current = {key: self.decisions.get(key, Decision()) for key in ids}
@@ -611,6 +681,15 @@ class Review:
                 key: replace(old, life=tuple(x for x in old.life if x != life))
                 for key, old in current.items()
             }
+        if action == "tag":
+            tag = clean_tag(str(request.get("tag", "")))
+            if not tag:
+                raise ReviewError("Type a tag, such as House in Laval.")
+            return {key: replace(old, tag=tag) for key, old in current.items()}
+        if action == "accepttag":
+            return self._accept_tags(current, "filter" in request)
+        if action == "untag":
+            return {key: replace(old, tag=None) for key, old in current.items()}
         if action == "clear":
             return dict.fromkeys(ids, Decision())
         if action == "place":

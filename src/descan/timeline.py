@@ -63,6 +63,11 @@ def parse_arguments() -> argparse.Namespace:
     serving.add_argument(
         "--no-open", action="store_true", help="Print the address, don't open it."
     )
+    serving.add_argument(
+        "--tag-people",
+        action="store_true",
+        help="Also suggest people's names as file name tags.",
+    )
 
     build = commands.add_parser(
         "build",
@@ -315,13 +320,20 @@ def run_report(photos: Path, directory: Path, open_browser: bool) -> int:
     return 0
 
 
-def run_review(photos: Path, directory: Path, port: int, open_browser: bool) -> int:
+def run_review(
+    photos: Path,
+    directory: Path,
+    port: int,
+    open_browser: bool,
+    tag_people: bool = False,
+) -> int:
     from descan.timeline_review import Review, make_server
 
     db = open_index(directory, shared=True)
     try:
         with review_session(directory):
-            server, address = make_server(Review(db, directory, photos), port)
+            review = Review(db, directory, photos, tag_people)
+            server, address = make_server(review, port)
             logging.info(
                 "Review at %s\nDecisions save as you go. Ctrl-C to stop.", address
             )
@@ -440,7 +452,12 @@ def run_write(
 
 
 def run_build(
-    photos: Path, directory: Path, scans: Path | None, port: int, open_browser: bool
+    photos: Path,
+    directory: Path,
+    scans: Path | None,
+    port: int,
+    open_browser: bool,
+    tag_people: bool = False,
 ) -> int:
     """Every step in order. Each skips what it did before, so a rerun resumes."""
     from descan.models import MODELS, ModelMissing, require
@@ -482,7 +499,7 @@ def run_build(
         if status:
             return status
     logging.info("")
-    return run_review(photos, directory, port, open_browser)
+    return run_review(photos, directory, port, open_browser, tag_people)
 
 
 def main() -> int:
@@ -496,7 +513,14 @@ def main() -> int:
     try:
         if args.command == "build":
             scans = args.scans.expanduser().resolve() if args.scans else None
-            return run_build(photos, directory, scans, args.port, not args.no_open)
+            return run_build(
+                photos,
+                directory,
+                scans,
+                args.port,
+                not args.no_open,
+                args.tag_people,
+            )
         if args.command == "link":
             return run_link(directory, args.scans.expanduser().resolve())
         if args.command == "stamps":
@@ -508,7 +532,9 @@ def main() -> int:
         if args.command == "report":
             return run_report(photos, directory, args.open)
         if args.command == "review":
-            return run_review(photos, directory, args.port, not args.no_open)
+            return run_review(
+                photos, directory, args.port, not args.no_open, args.tag_people
+            )
         if args.command == "export":
             return run_export(photos, directory, args.output)
         if args.command == "write":

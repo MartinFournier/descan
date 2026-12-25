@@ -32,7 +32,9 @@ project follows [Semantic Versioning](https://semver.org/).
 - `descan-timeline review`: offers dates between same-size prints scanned together.
 - `descan-timeline review`: offers years from the apparent age of the person you follow,
   once their birth is known. `descan-fetch-models faces` has one more model to download.
-- `descan-rename --timeline PLAN`: use the plan's dates and placements.
+- `descan-timeline review`: suggests a tag for each file name, from life events, events
+  and folders. People's names only with `--tag-people`.
+- `descan-rename --timeline PLAN`: use the plan's dates, placements and tags.
 
 ### Changed
 
