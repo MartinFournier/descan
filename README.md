@@ -60,7 +60,7 @@ share names.
 descan-trim ~/Out
 ```
 
-Shows only crops it would change, original beside trim. **y** accept, **n**
+Shows only PNG crops it would change, original beside trim. **y** accept, **n**
 skip, **f** flag, **q** quit. Flagged files move to `to-split/` for the next
 step, unless one of the same name is already there: re-split that one first.
 

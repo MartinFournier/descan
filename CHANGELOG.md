@@ -72,6 +72,8 @@ project follows [Semantic Versioning](https://semver.org/).
   refuses files of the same name in several folders.
 - `descan-trim` overwrote a flagged crop in `to-split/` with another of the same name.
   The second now stays where it is.
+- `descan-trim` wrote PNG data into JPEG and other files, losing their metadata. It now
+  only takes PNGs, which is what `descan-split` and `descan-crop` write.
 - `descan-crop` skipped boxes drawn on a scan with `[` in its name if it had crops.
 
 ## [0.1.0] - 2026-07-28

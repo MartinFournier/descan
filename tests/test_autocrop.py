@@ -61,3 +61,15 @@ def test_flagged_crops_never_overwrite_each_other(tmp_path, trim, caplog):
     assert flagged.read_bytes() == second
     assert trim("f", tmp_path, "--recursive") == 0  # already there
     assert flagged.read_bytes() == second
+
+
+def test_only_png_crops_are_trimmed(tmp_path, trim, caplog):
+    before = write_crop(tmp_path / "photo.jpg")
+    assert trim("y", tmp_path) == 2
+    assert trim("y", tmp_path / "photo.jpg") == 2
+    crop = tmp_path / "x_p01.PNG"
+    write_crop(crop)
+    assert trim("y", tmp_path) == 0
+    assert (tmp_path / "photo.jpg").read_bytes() == before
+    assert "1 file(s) that aren't PNG left alone" in caplog.text
+    assert cv2.imread(str(crop)).shape[0] < 400
