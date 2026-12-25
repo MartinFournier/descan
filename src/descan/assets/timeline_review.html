@@ -91,6 +91,7 @@ dialog img { display: block; max-width: 100%; max-height: 74vh; margin: 10px aut
     <button id="scan" hidden></button>
     <button id="event" hidden></button>
     <button id="folder" hidden></button>
+    <button id="batch" hidden></button>
     <button id="like" hidden></button>
   </div>
 </header>
@@ -165,7 +166,7 @@ dialog img { display: block; max-width: 100%; max-height: 74vh; margin: 10px aut
 </dialog>
 <script nonce="__NONCE__">
 const $ = id => document.getElementById(id);
-const query = { group: "", state: "open", sort: "", camera: "", scan: "", like: "", event: "", folder: "",
+const query = { group: "", state: "open", sort: "", camera: "", scan: "", like: "", event: "", folder: "", batch: "",
   person: "", life: "", q: "", page: 1 };
 const selected = new Set();
 const excluded = new Map();  // from "Select all": whether each is decided
@@ -173,7 +174,7 @@ const likes = new Map();  // names of the photos "Similar" was pressed on
 const base = path => path.split("/").pop();
 // Filters set from a card, and how each is shown.
 const only = { folder: value => "In " + base(value), scan: value => "From " + base(value),
-  event: value => "Event " + value.slice(0, 4) };
+  event: value => "Event " + value.slice(0, 4), batch: () => "Same-size prints" };
 let data = null, everything = false, placing = null, last = null, latest = 0, busy = 0;
 
 function element(tag, className, text) {
@@ -381,7 +382,7 @@ function render() {
   $("life").value = query.life;
   $("like").hidden = !query.like;
   $("like").textContent = `Similar to ${likes.get(query.like)} ✕`;
-  document.querySelectorAll("#groups button, #state, #sort, #camera, #person, #life, #q, #scan, #event, #folder").forEach(
+  document.querySelectorAll("#groups button, #state, #sort, #camera, #person, #life, #q, #scan, #event, #folder, #batch").forEach(
     control => { control.disabled = !!query.like; });
   if (query.person === "maybe") $("sort").disabled = true;  // the likeliest come first
   $("grid").replaceChildren(...data.photos.map(card));

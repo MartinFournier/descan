@@ -19,6 +19,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 from descan.dates import format_range, is_plausible, parse_date
+from descan.timeline_batches import batch_dates, load_batches
 from descan.timeline_clock import clock_corrections
 from descan.timeline_events import (
     count_helped,
@@ -124,6 +125,12 @@ class Review:
             for key, paths in shown.items()
         }
         self.named = name_dates(self.photos, self.evidence, root, today)
+        self.batches = load_batches(db)
+        self.batch_of = {
+            photo_id: str(number)
+            for number, batch in enumerate(self.batches)
+            for photo_id in batch.pages
+        }
         self.matches = load_matches(db)
         self.feature_ids, self.features = load_features(db)
         self.comparable = set(self.feature_ids)
@@ -143,6 +150,7 @@ class Review:
 
         # In this order: a name says least, a confirmed event most.
         add(self.named)
+        add(batch_dates(self.batches, self.assessments, self.decisions))
         add(face_suggestions(self.assessments, self.decisions, self.faces, self.today))
         add(scene_dates(self.assessments, self.decisions, self.matches, self.names))
         add(clock_corrections(self.photos, self.decisions, self.today))
@@ -254,7 +262,7 @@ class Review:
         camera, text = query.get("camera", ""), _folded(query.get("q", ""))
         scan, person = query.get("scan", ""), query.get("person", "")
         life, event = query.get("life", ""), query.get("event", "")
-        folder = query.get("folder", "")
+        folder, batch = query.get("folder", ""), query.get("batch", "")
         found = [
             photo_id
             for photo_id, photo in self.photos.items()
@@ -264,6 +272,7 @@ class Review:
             and (not scan or str(photo.scan) == scan)
             and (not event or self._event(photo_id) == event)
             and (not folder or folder in self.folders[photo_id])
+            and (not batch or self.batch_of.get(photo_id) == batch)
             and (not text or text in _folded(self.names[photo_id]))
             and (not person or self._person(photo_id) == person)
             and (not life or any(x.id == life for x in self._lives_of(photo_id)))
@@ -310,6 +319,7 @@ class Review:
             "date": decision.date,
             "after": self.names.get(decision.after or "", decision.after),
             "event": decision.event,
+            "batch": self.batch_of.get(photo_id),
             "life": [life.name for life in self._lives_of(photo_id)],
             "offers": self._offers(photo_id),
             "helps": self.helped.get(photo_id, 0),
