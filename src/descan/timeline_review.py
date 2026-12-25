@@ -21,6 +21,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 from descan.dates import format_range, is_plausible, parse_date
 from descan.timeline_clock import clock_corrections
 from descan.timeline_events import (
+    count_helped,
     event_dates,
     load_features,
     load_matches,
@@ -141,6 +142,7 @@ class Review:
         add(clock_corrections(self.photos, self.decisions, self.today))
         add(event_dates(self.assessments, self.decisions))
         self._add_limits()
+        self.helped = count_helped(self.assessments, self.decisions, self.matches)
         self.proposed = propose(self.faces, self.decisions)
 
     def _lives_of(self, photo_id: str) -> list[Life]:
@@ -259,7 +261,10 @@ class Review:
         ]
         if person == "maybe":
             return sorted(found, key=lambda key: (-self.proposed[key][0], key))
-        return sorted(found, key=self._order)
+        found.sort(key=self._order)
+        if query.get("sort") != "date":
+            found.sort(key=lambda key: -self.helped.get(key, 0))
+        return found
 
     def _person(self, photo_id: str) -> str:
         if photo_id in self.proposed:
@@ -295,6 +300,7 @@ class Review:
             "event": decision.event,
             "life": [life.name for life in self._lives_of(photo_id)],
             "offers": self._offers(photo_id),
+            "helps": self.helped.get(photo_id, 0),
             "faces": self.face_counts[photo_id],
             "person": decision.person,
             "proposed": self.proposed.get(photo_id, (0, None))[1],

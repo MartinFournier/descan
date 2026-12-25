@@ -78,6 +78,9 @@ dialog img { display: block; max-width: 100%; max-height: 74vh; margin: 10px aut
       <option value="open">To review</option><option value="deferred">Decide later</option>
       <option value="done">Decided</option><option value="all">All</option>
     </select></label>
+    <label>Order <select id="sort" autocomplete="off">
+      <option value="">Most helpful first</option><option value="date">By date</option>
+    </select></label>
     <label>Camera <select id="camera" autocomplete="off"><option value="">Any</option></select></label>
     <label id="personFilter" hidden>Person <select id="person" autocomplete="off">
       <option value="">Any</option><option value="maybe">Might be them</option>
@@ -160,7 +163,7 @@ dialog img { display: block; max-width: 100%; max-height: 74vh; margin: 10px aut
 </dialog>
 <script nonce="__NONCE__">
 const $ = id => document.getElementById(id);
-const query = { group: "", state: "open", camera: "", scan: "", like: "",
+const query = { group: "", state: "open", sort: "", camera: "", scan: "", like: "",
   person: "", life: "", q: "", page: 1 };
 const selected = new Set();
 let data = null, everything = false, placing = null, last = null, latest = 0, busy = 0;
@@ -229,7 +232,7 @@ async function fetchList() {
     if (!data) return;
     // The list on screen is still the previous one.
     Object.assign(query, data.filters, { page: data.page });
-    for (const name of ["state", "camera", "life", "q"]) $(name).value = query[name];
+    for (const name of ["state", "sort", "camera", "life", "q"]) $(name).value = query[name];
     mark();
   }
 }
@@ -291,6 +294,8 @@ function card(photo, index) {
       () => decide({ action: "date", ids: [photo.id], date: option, offered: true }));
     node.append(button, " ");
   }
+  if (photo.helps) node.append(element("div", "muted",
+    `Its date would help ${photo.helps} other${photo.helps > 1 ? "s" : ""}`));
   if (photo.after) node.append(element("div", "decided", "After " + photo.after));
   if (photo.status === "deferred") node.append(element("div", "muted", "Decide later"));
   if (photo.camera) node.append(element("div", "muted", photo.camera));
@@ -358,8 +363,9 @@ function render() {
   $("life").replaceChildren(new Option("Any", ""), ...lives.map(life => new Option(...life)));
   $("life").value = query.life;
   $("like").hidden = !query.like;
-  document.querySelectorAll("#groups button, #state, #camera, #person, #life, #q, #scan").forEach(
+  document.querySelectorAll("#groups button, #state, #sort, #camera, #person, #life, #q, #scan").forEach(
     control => { control.disabled = !!query.like; });
+  if (query.person === "maybe") $("sort").disabled = true;  // the likeliest come first
   $("grid").replaceChildren(...data.photos.map(card));
   $("empty").hidden = data.total > 0;
   $("page").textContent = `Page ${data.page} of ${data.pages}`;
@@ -557,6 +563,7 @@ $("large").addEventListener("error", () => {
 $("closeViewer").addEventListener("click", () => $("viewer").close());
 $("viewer").addEventListener("close", () => $("large").removeAttribute("src"));
 $("state").addEventListener("change", event => filter({ state: event.target.value }));
+$("sort").addEventListener("change", event => filter({ sort: event.target.value }));
 $("camera").addEventListener("change", event => filter({ camera: event.target.value }));
 $("life").addEventListener("change", event => filter({
   life: event.target.value, state: event.target.value ? "all" : "open" }));
@@ -604,7 +611,7 @@ document.addEventListener("keydown", event => {
   mark();
 });
 // Going back in the browser can bring back old values the list doesn't use.
-for (const name of ["state", "camera", "person", "life", "q"]) $(name).value = query[name];
+for (const name of ["state", "sort", "camera", "person", "life", "q"]) $(name).value = query[name];
 load();
 </script>
 </body>
