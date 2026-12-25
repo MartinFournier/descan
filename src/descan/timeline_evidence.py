@@ -18,6 +18,7 @@ GROUPS = {
     "sidecar": "Dates only in the sidecar",
     "stamp": "Dates printed on the photo",
     "event": "Same event or scene",
+    "life": "Narrowed by a life event",
     "face": "Dated by a face",
     "clock": "Camera clock corrections",
     "name": "Dated by a file or folder name",

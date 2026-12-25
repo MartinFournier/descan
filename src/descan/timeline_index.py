@@ -11,7 +11,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 INDEX_NAME = "index.sqlite"
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 # Photos are keyed by a hash of their pixels' encoded data, so renames and
 # metadata edits keep their identity. Observations are what files say and are
@@ -111,6 +111,21 @@ CREATE TABLE face_reading (
 );
 ALTER TABLE decision ADD COLUMN person_face INTEGER;
 """
+# People, places and events the reviewer described. ``decision.life`` lists those of
+# a photo. Files are read again, for their GPS position.
+LIVES = """
+CREATE TABLE life (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('event', 'person')),
+    dates TEXT,
+    latitude REAL,
+    longitude REAL,
+    followed INTEGER NOT NULL
+);
+ALTER TABLE decision ADD COLUMN life TEXT;
+UPDATE file SET stamp = '';
+"""
 # From version N to N + 1.
 UPGRADES = {
     0: SCHEMA,
@@ -120,6 +135,7 @@ UPGRADES = {
     4: BASIS,
     5: EVENTS,
     6: FACES,
+    7: LIVES,
 }
 
 
@@ -155,9 +171,13 @@ def _has_decisions(directory: Path) -> bool:
     if not path.exists():
         return False
     with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as db:
-        if db.execute("PRAGMA user_version").fetchone()[0] < 2:  # before DECISIONS
-            return False
-        return db.execute("SELECT EXISTS (SELECT 1 FROM decision)").fetchone()[0] == 1
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        tables = {"decision": 2, "life": 8}  # and the version that brought them
+        return any(
+            db.execute(f"SELECT EXISTS (SELECT 1 FROM {table})").fetchone()[0]
+            for table, since in tables.items()
+            if version >= since
+        )
 
 
 def adopt_index(old: Path, new: Path) -> None:

@@ -25,8 +25,8 @@ class Decision:
     right after another one, whatever either date is. ``basis`` names the guess an
     approved date came from: such a date must not become proof for the next guess.
     ``event`` is shared by photos confirmed to belong together; ``person`` is the face
-    confirmed as the person being followed, or ABSENT. Both only help to date photos
-    and aren't exported.
+    confirmed as the person being followed, or ABSENT; ``life`` lists the life events
+    it belongs to. These only help to date photos and aren't exported.
     """
 
     status: str | None = None
@@ -35,6 +35,7 @@ class Decision:
     basis: str | None = None
     event: str | None = None
     person: int | None = None
+    life: tuple[str, ...] = ()
 
     @property
     def decided(self) -> bool:
@@ -56,6 +57,7 @@ def load_decisions(db: sqlite3.Connection) -> dict[str, Decision]:
             row["basis"],
             row["event_id"],
             row["person_face"],
+            tuple(json.loads(row["life"] or "[]")),
         )
         for row in db.execute("SELECT * FROM decision ORDER BY photo_id")
     }
@@ -67,9 +69,10 @@ def save_decisions(db: sqlite3.Connection, changes: Mapping[str, Decision]) -> N
         for photo_id, decision in changes.items():
             db.execute("DELETE FROM decision WHERE photo_id = ?", (photo_id,))
             if decision != Decision():
+                *values, life = astuple(decision)
                 db.execute(
-                    "INSERT INTO decision VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (photo_id, *astuple(decision)),
+                    "INSERT INTO decision VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (photo_id, *values, json.dumps(life) if life else None),
                 )
 
 

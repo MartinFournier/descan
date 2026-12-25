@@ -9,9 +9,9 @@ import secrets
 import sqlite3
 import threading
 import unicodedata
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -41,6 +41,18 @@ from descan.timeline_faces import (
     propose,
 )
 from descan.timeline_index import stamp_path, thumbnail_path
+from descan.timeline_life import (
+    Life,
+    Limit,
+    clip,
+    find_limit,
+    is_near,
+    load_lives,
+    location,
+    make_life,
+    narrow,
+    save_lives,
+)
 from descan.timeline_names import name_dates
 from descan.timeline_plan import (
     ABSENT,
@@ -54,6 +66,7 @@ from descan.timeline_scan import is_unchanged, render_thumbnail
 PAGE_SIZE = 100
 LARGE_SIZE = 1800
 SIMILAR = 40
+OFFERS = 4  # life events proposed for one photo
 # Dates that may be approved without being looked at, once they agree.
 BULK_GROUPS = ("camera", "sidecar")
 MAX_BODY = 8_000_000  # every id of a very large collection
@@ -72,6 +85,15 @@ def _folded(text: str) -> str:
     return unicodedata.normalize("NFC", text).casefold()
 
 
+@dataclass(frozen=True)
+class Step:
+    """What one change replaced, so that it can be undone."""
+
+    what: str
+    decisions: Mapping[str, Decision]
+    lives: dict[str, Life] | None = None  # None if they didn't change
+
+
 class Review:
     """Review state. Evidence is fixed for the session; decisions save at once."""
 
@@ -80,7 +102,7 @@ class Review:
         self.directory = directory
         self.lock = threading.Lock()
         self.decisions = load_decisions(db)
-        self.history: list[dict[str, Decision]] = []
+        self.history: list[Step] = []
         self.revision = 0  # goes up with every change, so stale pages are noticed
         self.today = today = date.today()
         judged = [(photo, assess(photo, today)) for photo in load_photos(db)]
@@ -98,6 +120,8 @@ class Review:
         self.matches = load_matches(db)
         self.feature_ids, self.features = load_features(db)
         self.comparable = set(self.feature_ids)
+        self.lives = load_lives(db)
+        self.places = {key: location(photo) for key, photo in self.photos.items()}
         self.faces = load_faces(db)
         self.face_counts = Counter(photo_id for photo_id, _ in self.faces.owners)
         self._reassess()
@@ -116,7 +140,71 @@ class Review:
         add(scene_dates(self.assessments, self.decisions, self.matches, self.names))
         add(clock_corrections(self.photos, self.decisions, self.today))
         add(event_dates(self.assessments, self.decisions))
+        self._add_limits()
         self.proposed = propose(self.faces, self.decisions)
+
+    def _lives_of(self, photo_id: str) -> list[Life]:
+        decision = self.decisions.get(photo_id, Decision())
+        shown = decision.person not in (None, ABSENT)
+        return [
+            life
+            for life in self.lives.values()
+            if life.id in decision.life or (life.followed and shown)
+        ]
+
+    def _add_limits(self) -> None:
+        """Rule out what the life events of each photo exclude."""
+        self.limits: dict[str, Limit] = {}
+        # Life events of the photos in an event, or cut from the same scan.
+        self.nearby: dict[str, set[str]] = defaultdict(set)
+        for key, decision in self.decisions.items():
+            if key not in self.photos:
+                continue
+            for group in self._groups_of(key):
+                self.nearby[group].update(decision.life)
+            limit = find_limit(self._lives_of(key), self.today)
+            if not limit:
+                continue
+            self.limits[key] = limit
+            known = self.assessments[key]
+            if not decision.decided:
+                self.assessments[key] = narrow(known, limit)
+            elif decision.date and limit.span:
+                span = parse_date(decision.date)
+                if span and not span.overlaps(limit.span):
+                    reason = f"The date you chose is outside {limit.names}"
+                    self.assessments[key] = replace(
+                        known, reasons=[reason, *known.reasons]
+                    )
+
+    def _groups_of(self, photo_id: str) -> list[str]:
+        event = self.decisions.get(photo_id, Decision()).event
+        scan = self.photos[photo_id].scan
+        return [f"event {event}"] * bool(event) + [f"scan {scan}"] * bool(scan)
+
+    def _offers(self, photo_id: str) -> list[dict[str, str]]:
+        """Life events the photo may belong to, the best reason first."""
+        decision = self.decisions.get(photo_id, Decision())
+        result = self.assessments[photo_id]
+        day = decision.date or (result.suggested if result.trusted else None)
+        own, place = parse_date(day or ""), self.places[photo_id]
+        around = {key for g in self._groups_of(photo_id) for key in self.nearby[g]}
+        found: list[tuple[int, str, Life]] = []
+        for life in self.lives.values():
+            if life.kind != "event" or life.id in decision.life:
+                continue
+            span = life.span(self.today)
+            if life.id in around:
+                found.append((0, "Same event or scan as a photo added to it", life))
+            elif place and life.point and is_near(place, life.point):
+                found.append((1, "Taken close to it", life))
+            elif life.point and own and span and own.common(span) == own:
+                found.append((2, "Its date fits", life))
+        found.sort(key=lambda item: (item[0], item[2].name))
+        return [
+            {"id": life.id, "name": life.name, "why": why}
+            for _, why, life in found[:OFFERS]
+        ]
 
     def _state(self, photo_id: str) -> str:
         decision = self.decisions.get(photo_id, Decision())
@@ -157,6 +245,7 @@ class Review:
         group, state = query.get("group", ""), query.get("state", "open")
         camera, text = query.get("camera", ""), _folded(query.get("q", ""))
         scan, person = query.get("scan", ""), query.get("person", "")
+        life = query.get("life", "")
         found = [
             photo_id
             for photo_id, photo in self.photos.items()
@@ -166,6 +255,7 @@ class Review:
             and (not scan or str(photo.scan) == scan)
             and (not text or text in _folded(self.names[photo_id]))
             and (not person or self._person(photo_id) == person)
+            and (not life or any(x.id == life for x in self._lives_of(photo_id)))
         ]
         if person == "maybe":
             return sorted(found, key=lambda key: (-self.proposed[key][0], key))
@@ -175,7 +265,7 @@ class Review:
         if photo_id in self.proposed:
             return "maybe"
         number = self.decisions.get(photo_id, Decision()).person
-        return "" if number in (None, ABSENT) else "yes"
+        return "" if number is None else "no" if number == ABSENT else "yes"
 
     def _order(self, photo_id: str) -> tuple[str, str, str]:
         """By decided or suggested date, then keeping each scan's crops together."""
@@ -203,6 +293,8 @@ class Review:
             "date": decision.date,
             "after": self.names.get(decision.after or "", decision.after),
             "event": decision.event,
+            "life": [life.name for life in self._lives_of(photo_id)],
+            "offers": self._offers(photo_id),
             "faces": self.face_counts[photo_id],
             "person": decision.person,
             "proposed": self.proposed.get(photo_id, (0, None))[1],
@@ -244,8 +336,79 @@ class Review:
                 "all": len(self.photos),
                 "faces": len(self.faces.owners),
                 "canUndo": bool(self.history),
+                "lives": self._list_lives(),
                 "photos": [self._describe(p) for p in found[start : start + PAGE_SIZE]],
             }
+
+    def _list_lives(self) -> list[dict]:
+        counts = Counter(
+            life.id for key in self._decided_here() for life in self._lives_of(key)
+        )
+        return [
+            {
+                "id": life.id,
+                "name": life.name,
+                "kind": life.kind,
+                "dates": life.dates or "",
+                "where": "{}, {}".format(*life.point) if life.point else "",
+                "followed": life.followed,
+                "photos": counts[life.id],
+            }
+            for life in sorted(self.lives.values(), key=lambda x: _folded(x.name))
+        ]
+
+    def change_life(self, request: dict) -> dict:
+        """Add, correct or remove a life event."""
+        with self.lock:
+            self._check_revision(request)
+            key = request.get("id") or secrets.token_hex(8)
+            if request.get("id") and key not in self.lives:
+                raise ReviewError("That life event is gone.")
+            lives = dict(self.lives)
+            before = lives.pop(key, None)
+            if request.get("remove") is True and before:
+                used = sum(key in self.decisions[p].life for p in self._decided_here())
+                if used:
+                    raise ReviewError(f"Take its {used} photo(s) out of it first.")
+                what = f"removing {before.name}"
+            else:
+                try:
+                    life = make_life(request, key, self.today)
+                except ValueError as error:
+                    raise ReviewError(str(error)) from error
+                if any(
+                    _folded(other.name) == _folded(life.name) and other.id != key
+                    for other in self.lives.values()
+                ):
+                    raise ReviewError("There is one with that name already.")
+                if life.followed:
+                    lives = {k: replace(x, followed=False) for k, x in lives.items()}
+                lives[key] = life
+                what = (
+                    f"the change to {before.name}" if before else f"adding {life.name}"
+                )
+            self._check_followed(lives)
+            step = Step(what, {}, self.lives)
+            save_lives(self.db, lives)
+            self.history.append(step)
+            self.lives = lives
+            self._changed()
+            return {"changed": 1, "id": key}
+
+    def _decided_here(self) -> set[str]:
+        return self.decisions.keys() & self.photos.keys()
+
+    def _check_followed(self, lives: Mapping[str, Life]) -> None:
+        """Confirmed faces are of one person; don't hand them to someone else."""
+        followed = next((x for x in self.lives.values() if x.followed), None)
+        if not followed or (followed.id in lives and lives[followed.id].followed):
+            return
+        marked = [p for p in self._decided_here() if self._person(p) in ("yes", "no")]
+        if marked:
+            raise ReviewError(
+                f"{len(marked)} photo(s) are marked as showing {followed.name} or not. "
+                'Set Person to "Confirmed", then "Not them", and press "Forget face".'
+            )
 
     def decide(self, request: dict) -> dict:
         with self.lock:
@@ -264,7 +427,7 @@ class Review:
                 if value != self.decisions.get(key, Decision())
             }
             if changes:
-                self.history.append(self._apply(changes))
+                self._apply(changes)
             return {"changed": len(changes), "skipped": len(ids) - len(changes)}
 
     def _check_revision(self, request: dict) -> None:
@@ -276,12 +439,21 @@ class Review:
     def _basis(self, photo_id: str, text: str) -> str | None:
         """The guess a date on offer comes from; None if the photo itself says it."""
         shown, own = self.assessments[photo_id], self.evidence[photo_id]
-        if own.group == "name" and text in own.options:
-            return "name"
-        # Other photos may have told which reading of a stamp is right.
-        borrowed = not own.suggested and text == shown.suggested
-        if text in (own.suggested, *own.options) and not borrowed:
+        limit = self.limits.get(photo_id)
+        inside = limit.span if limit else None
+        # What the photo and the reviewer say without any help from other photos.
+        alone = narrow(own, limit) if limit and inside else own
+        if text == alone.suggested or (inside and text == format_range(inside)):
             return None
+        own_days = [day for day in (own.suggested, *own.options) if day]
+        if inside:
+            own_days += clip(own_days, inside)
+        if text in own_days:
+            if own.group == "name":
+                return "name"
+            # Choosing between readings is the person's call, unless a guess did.
+            if text != shown.suggested:
+                return None
         return shown.group if shown.group in GUESSES else "event"
 
     def _accept(
@@ -377,6 +549,21 @@ class Review:
             return changes
         if action == "absent":
             return {key: replace(old, person=ABSENT) for key, old in current.items()}
+        if action == "forget":
+            return {key: replace(old, person=None) for key, old in current.items()}
+        if action in ("attach", "detach"):
+            life = request.get("life")
+            if life not in self.lives:
+                raise ReviewError("Pick a life event first.")
+            if action == "attach":
+                return {
+                    key: replace(old, life=tuple(dict.fromkeys((*old.life, life))))
+                    for key, old in current.items()
+                }
+            return {
+                key: replace(old, life=tuple(x for x in old.life if x != life))
+                for key, old in current.items()
+            }
         if action == "clear":
             return dict.fromkeys(ids, Decision())
         if action == "place":
@@ -390,23 +577,32 @@ class Review:
             return changes
         raise ReviewError("Unknown action.")
 
-    def _apply(self, changes: Mapping[str, Decision]) -> dict[str, Decision]:
+    def _apply(self, changes: Mapping[str, Decision]) -> None:
         previous = {key: self.decisions.get(key, Decision()) for key in changes}
         save_decisions(self.db, changes)
+        # Right after saving: whatever fails next, this can still be undone.
+        self.history.append(Step(f"the last change ({len(changes)} photos)", previous))
         self.decisions.update(changes)
+        self._changed()
+
+    def _changed(self) -> None:
         self.revision += 1
         self._reassess()
-        return previous
 
     def undo(self, request: dict) -> dict:
         with self.lock:
             self._check_revision(request)
             if not self.history:
                 raise ReviewError("Nothing to undo.")
-            previous = self.history[-1]
-            self._apply(previous)
+            step = self.history[-1]
+            if step.lives is not None:
+                save_lives(self.db, step.lives)
+                self.lives = step.lives
+            save_decisions(self.db, step.decisions)
             self.history.pop()
-            return {"changed": len(previous)}
+            self.decisions.update(step.decisions)
+            self._changed()
+            return {"changed": len(step.decisions), "what": step.what}
 
 
 def make_server(review: Review, port: int = 0) -> tuple[ThreadingHTTPServer, str]:
@@ -497,7 +693,12 @@ def make_server(review: Review, port: int = 0) -> tuple[ThreadingHTTPServer, str
         def do_POST(self) -> None:
             route = self.route()
             size = self.headers.get("Content-Length", "")
-            if route not in ("api/decide", "api/undo"):
+            actions = {
+                "api/decide": review.decide,
+                "api/undo": review.undo,
+                "api/life": review.change_life,
+            }
+            if route not in actions:
                 self.json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
                 return
             if (
@@ -509,16 +710,12 @@ def make_server(review: Review, port: int = 0) -> tuple[ThreadingHTTPServer, str
                 return
             try:
                 request = json.loads(self.rfile.read(int(size)))
-                self.json(
-                    review.undo(request)
-                    if route == "api/undo"
-                    else review.decide(request)
-                )
+                self.json(actions[route](request))
             except StaleError as error:
                 self.json({"error": str(error), "stale": True}, HTTPStatus.CONFLICT)
             except ReviewError as error:
                 self.json({"error": str(error)}, HTTPStatus.CONFLICT)
-            except (ValueError, TypeError, AttributeError):
+            except (ValueError, TypeError, AttributeError, RecursionError):
                 self.json({"error": "Bad request"}, HTTPStatus.BAD_REQUEST)
             except sqlite3.Error as error:
                 logging.error("Could not save: %s", error)
