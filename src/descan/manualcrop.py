@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -51,6 +52,7 @@ from descan.imageio import (
     SUPPORTED_EXTENSIONS,
     find_input_files,
     read_image,
+    same_output,
     write_png,
 )
 from descan.orient import (
@@ -96,7 +98,7 @@ def parse_arguments() -> argparse.Namespace:
         "--replace",
         action="store_true",
         help="Re-split mode: after drawing boxes for an image, delete the "
-        "original file and number the pieces from p01. Use when the inputs are "
+        "original file, leaving only its pieces. Use when the inputs are "
         "crops that still contain more than one photo. Drawing no box leaves "
         "the file untouched.",
     )
@@ -105,12 +107,9 @@ def parse_arguments() -> argparse.Namespace:
 
 def next_start_index(output_directory: Path, stem: str) -> int:
     """Return the first free ``_pNN`` index for this scan's crops."""
-    highest = 0
-    for existing in output_directory.glob(f"{stem}_p*.png"):
-        suffix = existing.stem[len(stem) + 2 :]
-        if suffix.isdigit():
-            highest = max(highest, int(suffix))
-    return highest + 1
+    name = re.compile(re.escape(stem) + r"_p([0-9]+)\.png", re.IGNORECASE)
+    matches = (name.fullmatch(path.name) for path in output_directory.iterdir())
+    return max((int(match[1]) for match in matches if match), default=0) + 1
 
 
 def select_boxes(
@@ -228,21 +227,15 @@ def process_scan(path: Path, args: argparse.Namespace, detector) -> int:
         logging.info("%s: no boxes drawn; left as is", path.name)
         return 0
 
-    fresh = args.overwrite or args.replace
-
-    # In re-split mode clear any earlier pieces of this file before renumbering.
-    if args.replace:
-        for stale in args.output_directory.glob(f"{path.stem}_p*.png"):
-            stale.unlink()
-
-    start = 1 if fresh else next_start_index(args.output_directory, path.stem)
+    # Existing pieces are never cleared: another file of this name may have made them.
+    start = 1 if args.overwrite else next_start_index(args.output_directory, path.stem)
 
     written = 0
     for offset, (x0, y0, x1, y1) in enumerate(boxes):
         index = start + offset
         destination = args.output_directory / f"{path.stem}_p{index:02d}.png"
 
-        if destination.exists() and not fresh:
+        if destination.exists() and not args.overwrite:
             logging.warning("%s: exists; skipping (use --overwrite)", destination.name)
             continue
 
@@ -270,8 +263,8 @@ def process_scan(path: Path, args: argparse.Namespace, detector) -> int:
         written += 1
 
     # Re-split mode: the original multi-photo file has been replaced by its
-    # pieces, so remove it. Only when something was actually written.
-    if args.replace and written and path.exists():
+    # pieces, so remove it. Only when all of them were actually written.
+    if args.replace and written == len(boxes) and path.exists():
         path.unlink()
         logging.info("  removed original %s", path.name)
 
@@ -301,6 +294,16 @@ def main() -> int:
     if not scans:
         logging.error("No supported scans found in %s", input_path)
         return 1
+
+    # Without this flag, crops are numbered after those of the other scan.
+    if args.overwrite and (clashes := same_output(scans)):
+        for group in clashes:
+            logging.error("Same name: %s", ", ".join(map(str, group)))
+        logging.error(
+            "Nothing was cropped: the crops of one would replace the other's. "
+            "Rename these files, or do one folder at a time, each with its own output."
+        )
+        return 2
 
     args.output_directory = output_directory
     output_directory.mkdir(parents=True, exist_ok=True)
