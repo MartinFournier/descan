@@ -154,8 +154,12 @@ def _numeric(
     tokens: list[str], marked_year: str | None
 ) -> list[tuple[int, int, int | None]]:
     a, b, c = tokens
-    # 02/04/2 is a cut-off 02/04/2006: padded numbers are padded throughout.
-    if any(t[0] == "0" for t in tokens) and any(len(t) == 1 for t in tokens):
+    # 02/04/2 is a cut-off 02/04/2006: padded numbers are padded throughout. Not the
+    # year of '01 8 3, which always has two digits.
+    others = list(tokens)
+    if marked_year in others:
+        others.remove(marked_year)
+    if any(t[0] == "0" for t in others) and any(len(t) == 1 for t in others):
         return []
     long = [len(t) == 4 for t in tokens]
     if sum(long) > 1 or long[1]:

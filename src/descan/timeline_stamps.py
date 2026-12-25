@@ -19,7 +19,7 @@ from descan.timeline_evidence import assess, load_photos
 from descan.timeline_index import first_present, stamp_path
 from descan.timeline_scan import encode_jpeg, load_upright, write_thumbnail
 
-READER = 1  # raise when stamps.py improves, so photos are read again
+READER = 2  # raise when stamps.py improves, so photos are read again
 CROP_SIZE = 480
 
 
