@@ -66,6 +66,11 @@ project follows [Semantic Versioning](https://semver.org/).
   whose name differs only in case or accent encoding.
 - `descan-split` lost the photos of one of two scans with the same name, such as
   `box1/scan001.png` and `box2/scan001.png`. It now refuses to start.
+- `descan-crop --replace` deleted crops of other photos whose name began the same
+  (`beach_party_p01.png` when splitting `beach.png`), or that came from another file of
+  the same name. It now keeps every crop and numbers new ones after them. `--overwrite`
+  refuses files of the same name in several folders.
+- `descan-crop` skipped boxes drawn on a scan with `[` in its name if it had crops.
 
 ## [0.1.0] - 2026-07-28
 
