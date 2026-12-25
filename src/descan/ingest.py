@@ -36,6 +36,7 @@ from descan.imageio import (
     find_input_files,
     output_path_for,
     read_image,
+    same_output,
     write_png,
 )
 from descan.orient import (
@@ -251,13 +252,22 @@ def main() -> int:
         logging.error("Input and output directories must be different")
         return 2
 
-    output_directory.mkdir(parents=True, exist_ok=True)
-
     input_files = find_input_files(input_directory, args.recursive)
 
     if not input_files:
         logging.error("No supported image files found in %s", input_directory)
         return 1
+
+    if clashes := same_output(input_files):
+        for group in clashes:
+            logging.error("Same name: %s", ", ".join(map(str, group)))
+        logging.error(
+            "Nothing was split: the crops of one would replace or hide the other's. "
+            "Rename these scans, or split each folder into its own output directory."
+        )
+        return 2
+
+    output_directory.mkdir(parents=True, exist_ok=True)
 
     face_detector = None
     if not args.no_auto_orient:

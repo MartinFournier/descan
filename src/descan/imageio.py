@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection
+import unicodedata
+from collections import defaultdict
+from collections.abc import Collection, Iterable
 from pathlib import Path
 
 import cv2
@@ -109,6 +111,14 @@ def output_path_for(
     index: int,
 ) -> Path:
     return output_directory / f"{input_path.stem}_p{index:02d}.png"
+
+
+def same_output(scans: Iterable[Path]) -> list[list[Path]]:
+    """Groups of scans whose crops would get the same names, on any filesystem."""
+    groups: dict[str, list[Path]] = defaultdict(list)
+    for scan in scans:
+        groups[unicodedata.normalize("NFC", scan.stem).casefold()].append(scan)
+    return [group for group in groups.values() if len(group) > 1]
 
 
 def find_input_files(
