@@ -77,12 +77,12 @@ class Sidecars:
     behind: list[Path]  # other files named like an image
 
 
-def find_sidecars(images: list[Path]) -> Sidecars:
+def find_sidecars(images: list[Path], start: str = "") -> Sidecars:
     """
     Match ``.xmp`` files to images.
 
     Handles ``foo.png.xmp`` (darktable), ``foo_01.png.xmp`` (its duplicates) and
-    ``foo.xmp``.
+    ``foo.xmp``. Files whose folded name doesn't begin with ``start`` are ignored.
     """
     chosen = set(images)
     sidecars: dict[Path, list[Path]] = {image: [] for image in images}
@@ -93,7 +93,11 @@ def find_sidecars(images: list[Path]) -> Sidecars:
     for image in images:
         folders[image.parent].append(image)
     for folder, here in folders.items():
-        names = {entry.name for entry in os.scandir(folder) if entry.is_file()}
+        names = {
+            entry.name
+            for entry in os.scandir(folder)
+            if (not start or _folded(entry.name).startswith(start)) and entry.is_file()
+        }
         others = [name for name in names if Path(name).suffix.lower() != ".xmp"]
         known = _Names(others)
         stems: dict[str, list[str]] = defaultdict(list)
@@ -140,6 +144,13 @@ def find_sidecars(images: list[Path]) -> Sidecars:
                 if folder / name not in chosen
             ]
     return Sidecars(sidecars, shared, loose, sorted(set(behind)))
+
+
+def current_sidecar(image: Path) -> tuple[Path | None, bool]:
+    """What ``main_sidecars`` says of one image, and if another file may own it."""
+    found = find_sidecars([image], _folded(image.stem))
+    own = next((path for path in found.of[image] if describes(path, image)), None)
+    return own or found.shared.get(image), image in found.shared
 
 
 def main_sidecars(images: list[Path]) -> dict[Path, Path | None]:

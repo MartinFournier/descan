@@ -258,6 +258,9 @@ coordinates of a photo's life event if it has none of its own.
 - Everything a sidecar held before each write is kept in the index directory, so
   deleting that directory also ends the way back. `write --originals DIR` copies it all
   to an empty folder.
+- Just before each change it checks that the photo is still the file that was scanned, and
+  the sidecar still that photo's and as it was read. If not, it leaves the sidecar alone,
+  says why, and exits with an error.
 - If you change a decision to a range or unknown, or clear it, the next `write` takes the
   date out again, unless you edited the sidecar since: then it is listed. Coordinates
   already written aren't updated.
