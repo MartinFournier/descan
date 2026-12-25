@@ -72,6 +72,7 @@ dialog img { display: block; max-width: 100%; max-height: 74vh; margin: 10px aut
     <label>Camera <select id="camera"><option value="">Any</option></select></label>
     <label>Name <input id="q" type="search"></label>
     <button id="scan" hidden></button>
+    <button id="like" hidden></button>
   </div>
 </header>
 <main>
@@ -96,6 +97,8 @@ dialog img { display: block; max-width: 100%; max-height: 74vh; margin: 10px aut
     <button data-action="unknown">Date unknown</button>
     <button data-action="deferred">Decide later</button>
     <button id="place">Place after…</button>
+    <button data-action="event">Same event</button>
+    <button data-action="split">Not this event</button>
     <button data-action="clear">Clear decision</button>
   </div>
   <div id="placing" class="row" hidden>
@@ -113,7 +116,8 @@ dialog img { display: block; max-width: 100%; max-height: 74vh; margin: 10px aut
 </dialog>
 <script nonce="__NONCE__">
 const $ = id => document.getElementById(id);
-const query = { group: "", state: "open", camera: "", scan: "", q: "", page: 1 };
+const query = { group: "", state: "open", camera: "", scan: "", like: "",
+  q: "", page: 1 };
 const selected = new Set();
 let data = null, everything = false, placing = null, last = null, latest = 0, busy = 0;
 
@@ -242,13 +246,24 @@ function card(photo, index) {
     scan.title = "Show only photos from this scan";
     scan.addEventListener("click", () => {
       $("scan").textContent = `Only ${photo.scanName} ✕`;
-      filter({ scan: photo.scan });
+      filter({ scan: photo.scan, like: "" });
     });
     node.append(scan);
   }
   if (photo.copies > 1) node.append(element("div", "muted", photo.copies + " exact copies"));
   for (const reason of photo.reasons) node.append(element("div", "reason", reason));
+  if (photo.event) node.append(element("div", "decided", "Event " + photo.event.slice(0, 4)));
   node.append(element("div"));
+  if (photo.comparable || photo.scene) {
+    const like = element("button", "view", photo.scene ? `Similar (${photo.scene})` : "Similar");
+    like.setAttribute("aria-label", "Show photos similar to " + photo.name);
+    like.addEventListener("click", () => {
+      $("like").textContent = `Similar to ${photo.name} ✕`;
+      filter({ like: photo.id });
+      scrollTo(0, 0);
+    });
+    node.append(like, " ");
+  }
   const view = element("button", "view", "View");
   view.setAttribute("aria-label", "View " + photo.name);
   view.addEventListener("click", () => show(photo));
@@ -268,6 +283,9 @@ function render() {
   if ($("camera").options.length === 1)
     $("camera").append(...data.cameras.map(name => new Option(name, name)));
   $("scan").hidden = !query.scan;
+  $("like").hidden = !query.like;
+  document.querySelectorAll("#groups button, #state, #camera, #q, #scan").forEach(
+    control => { control.disabled = !!query.like; });
   $("grid").replaceChildren(...data.photos.map(card));
   $("empty").hidden = data.total > 0;
   $("page").textContent = `Page ${data.page} of ${data.pages}`;
@@ -320,6 +338,8 @@ const questions = {
     "dates are used: decided photos, and dates to check, stay as they are.",
   unknown: n => `Mark the date of all ${n} matching photos as unknown?` + replaced(),
   deferred: n => `Leave all ${n} matching photos for later?` + replaced(),
+  event: n => `Put all ${n} matching photos in one event?`,
+  split: n => `Take all ${n} matching photos out of their events?`,
   clear: n => `Clear every decision on all ${n} matching photos?`,
   date: (n, change) => `Set the date of all ${n} matching photos to ${change.date}?` +
     replaced(),
@@ -360,6 +380,7 @@ $("viewer").addEventListener("close", () => $("large").removeAttribute("src"));
 $("state").addEventListener("change", event => filter({ state: event.target.value }));
 $("camera").addEventListener("change", event => filter({ camera: event.target.value }));
 $("scan").addEventListener("click", () => filter({ scan: "" }));
+$("like").addEventListener("click", () => filter({ like: "" }));
 let typing;
 $("q").addEventListener("input", event => {
   clearTimeout(typing);

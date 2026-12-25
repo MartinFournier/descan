@@ -16,6 +16,8 @@ import pytest
 from descan import timeline_plan as P
 from descan.timeline import run_export, run_review
 from descan.timeline_index import (
+    INDEX_NAME,
+    SCHEMA,
     adopt_index,
     default_index_directory,
     open_index,
@@ -346,15 +348,13 @@ def test_malformed_plan_files_are_refused(tmp_path, content):
 
 
 def test_version_1_index_is_upgraded(tmp_path):
-    db = open_index(tmp_path, create=True)
-    db.executescript(
-        "DROP TABLE stamp; DROP TABLE link; DROP TABLE decision;"
-        " PRAGMA user_version = 1;"
-    )
+    db = sqlite3.connect(tmp_path / INDEX_NAME)
+    db.executescript(f"{SCHEMA} PRAGMA user_version = 1;")
     db.close()
     db = open_index(tmp_path)
     assert P.load_decisions(db) == {}
-    assert db.execute("SELECT COUNT(*) FROM link").fetchone()[0] == 0
+    P.save_decisions(db, {"a": P.Decision("dated", "1994-08-28", event="e")})
+    assert P.load_decisions(db)["a"].event == "e"
     db.close()
 
 

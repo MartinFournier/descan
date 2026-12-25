@@ -107,8 +107,9 @@ time (not checked on Windows).
 ```bash
 descan-timeline scan ~/Photos        # index dates and thumbnails; re-run to update
 descan-timeline link ~/Photos ~/Scans    # optional: find each crop's scan
-descan-fetch-models                      # once, before the next command
+descan-fetch-models                      # once, before stamps or events
 descan-timeline stamps ~/Photos          # optional: read dates printed on photos
+descan-timeline events ~/Photos          # optional: match photos of one scene
 descan-timeline report ~/Photos --open   # contact sheets
 descan-timeline review ~/Photos          # decide dates in a browser
 descan-timeline export ~/Photos          # save decisions as plan.json
@@ -133,6 +134,13 @@ time, and dates copied from the scan file are flagged.
 with OCR models that `descan-fetch-models` downloads once (31 MB). It misses some and
 misreads a few, so review shows each reading beside a picture of the print, and offers
 both dates when `3 4 '94` could be March or April. Nothing is approved for you.
+
+`events` finds photos of the same scene, including second scans of one print. In
+review, "Similar" shows a photo's look-alikes with their dates; select those taken
+together and press "Same event". Undated photos are then offered the event's date.
+Photos that only look like the same place are never put in one event for you, and
+near-identical ones can still be from different days: check before you approve. Its
+88 MB model also comes from `descan-fetch-models`; photos never leave your machine.
 
 If a camera's clock was wrong, date one of the first and one of the last photos it
 affected. When both are off by the same amount, "Camera clock corrections" offers the
@@ -179,6 +187,8 @@ MIT licensed, copyright Shiqi Yu (full text in
 `stamps` downloads the PP-OCRv6 models from
 [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR), converted by
 [RapidOCR](https://github.com/RapidAI/RapidOCR), Apache 2.0 licensed.
+`events` downloads [DINOv2](https://github.com/facebookresearch/dinov2) small
+([ONNX version](https://huggingface.co/Xenova/dinov2-small)), Apache 2.0.
 
 ## Use at your own risk
 

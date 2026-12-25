@@ -44,6 +44,7 @@ Core split into small modules (the split pipeline is `imageio` -> `detect` ->
   `timeline_link.py` (crop to scan, by exact pixels),
   `stamps.py` + `timeline_stamps.py` (printed-date OCR),
   `models.py` (`descan-fetch-models`; large networks are never committed),
+  `timeline_events.py` (same scene, events),
   `timeline_clock.py` (camera clock corrections), `timeline_report.py` (HTML),
   `timeline_plan.py` (decisions, plan file), `timeline_review.py` (local server).
   Must never write to photos or sidecars.
