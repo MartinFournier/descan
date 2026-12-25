@@ -134,6 +134,11 @@ with OCR models that `descan-fetch-models` downloads once (31 MB). It misses som
 misreads a few, so review shows each reading beside a picture of the print, and offers
 both dates when `3 4 '94` could be March or April. Nothing is approved for you.
 
+If a camera's clock was wrong, date one of the first and one of the last photos it
+affected. When both are off by the same amount, "Camera clock corrections" offers the
+shifted date for that camera's photos in between, never for any before or after. Two
+cameras of the same model can't be told apart.
+
 In review, select photos (Shift for a run) and set a date or range (`1994`,
 `1994-08`, `1993/1996`), use the suggested date, mark it unknown, or place them
 after another photo. Decisions save immediately, can be undone while review is

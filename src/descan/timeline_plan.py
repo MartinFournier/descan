@@ -21,22 +21,31 @@ PLAN_KEYS = {"id", "file", "status", "date", "after"}
 class Decision:
     """
     ``status`` None means no decision on the date. ``after`` places the photo
-    right after another one, whatever either date is.
+    right after another one, whatever either date is. ``basis`` names the guess an
+    approved date came from: such a date must not become proof for the next guess.
     """
 
     status: str | None = None
     date: str | None = None
     after: str | None = None
+    basis: str | None = None
+
+    @property
+    def decided(self) -> bool:
+        """Whether the date was decided; later is not a decision."""
+        return self.status in ("dated", "unknown")
 
     @property
     def settled(self) -> bool:
         """Whether there is something to export."""
-        return self.status in ("dated", "unknown") or self.after is not None
+        return self.decided or self.after is not None
 
 
 def load_decisions(db: sqlite3.Connection) -> dict[str, Decision]:
     return {
-        row["photo_id"]: Decision(row["status"], row["date"], row["after_id"])
+        row["photo_id"]: Decision(
+            row["status"], row["date"], row["after_id"], row["basis"]
+        )
         for row in db.execute("SELECT * FROM decision ORDER BY photo_id")
     }
 
@@ -48,8 +57,14 @@ def save_decisions(db: sqlite3.Connection, changes: Mapping[str, Decision]) -> N
             db.execute("DELETE FROM decision WHERE photo_id = ?", (photo_id,))
             if decision != Decision():
                 db.execute(
-                    "INSERT INTO decision VALUES (?, ?, ?, ?)",
-                    (photo_id, decision.status, decision.date, decision.after),
+                    "INSERT INTO decision VALUES (?, ?, ?, ?, ?)",
+                    (
+                        photo_id,
+                        decision.status,
+                        decision.date,
+                        decision.after,
+                        decision.basis,
+                    ),
                 )
 
 

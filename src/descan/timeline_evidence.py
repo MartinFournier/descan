@@ -17,6 +17,7 @@ GROUPS = {
     "camera": "Camera dates",
     "sidecar": "Dates only in the sidecar",
     "stamp": "Dates printed on the photo",
+    "clock": "Camera clock corrections",
     "check": "Dates to check",
     "undated": "No date",
 }
@@ -94,6 +95,33 @@ def _is_date(item: Evidence) -> bool:
     return _span(item) is not None and not item.tag.endswith(":GPSDateTime")
 
 
+def _claims(photo: Photo) -> list[Evidence]:
+    """What the metadata says about when the photo was taken."""
+    dated = [e for e in photo.evidence if _is_date(e)]
+    claims = [e for e in dated if e.kind == "capture"]
+    return claims or [e for e in dated if e.kind == "digitized"]
+
+
+def recorded_date(photo: Photo) -> date | None:
+    """The day the camera itself wrote, if it is a single exact one."""
+    days = {span for e in _claims(photo) if e.source == "image" and (span := _span(e))}
+    if len(days) != 1:
+        return None
+    first, last = days.pop()
+    return first if first == last else None
+
+
+def with_guess(known: Assessment, guess: Assessment) -> Assessment:
+    """Put a guess first, keeping what was known: other dates stay on offer."""
+    days = [guess.suggested, *guess.options, known.suggested, *known.options]
+    return Assessment(
+        guess.group,
+        guess.suggested,
+        [*guess.reasons, *known.reasons],
+        list(dict.fromkeys(day for day in days if day)),
+    )
+
+
 def assess(photo: Photo, today: date) -> Assessment:
     """Weigh the metadata, then what is printed on the photo, if anything."""
     metadata = _assess_metadata(photo, today)
@@ -144,9 +172,7 @@ def assess(photo: Photo, today: date) -> Assessment:
 
 
 def _assess_metadata(photo: Photo, today: date) -> Assessment:
-    claims = [e for e in photo.evidence if e.kind == "capture" and _is_date(e)]
-    if not claims:
-        claims = [e for e in photo.evidence if e.kind == "digitized" and _span(e)]
+    claims = _claims(photo)
     if not claims:
         named = [e.date for e in photo.evidence if e.kind == "filename"]
         if named:

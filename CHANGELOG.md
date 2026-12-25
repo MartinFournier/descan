@@ -17,6 +17,7 @@ project follows [Semantic Versioning](https://semver.org/).
 - `descan-fetch-models`: download the models that are too large to ship.
 - `descan-timeline review` and `export`: decide dates, ranges and placements in a
   local browser page and save them as a plan file.
+- `descan-timeline review`: suggests corrections for cameras with a wrong clock.
 - `descan-rename --timeline PLAN`: use the plan's dates and placements.
 
 ### Changed
