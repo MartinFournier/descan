@@ -36,6 +36,7 @@ from descan.imageio import (
     find_input_files,
     output_path_for,
     read_image,
+    read_look,
     same_output,
     write_png,
 )
@@ -160,6 +161,7 @@ def process_scan(
         number detected, number written
     """
     image = read_image(input_path)
+    look = read_look(input_path)
     height, width = image.shape[:2]
 
     detections, _, _ = find_photo_detections(
@@ -226,7 +228,7 @@ def process_scan(
         )
 
         if not args.dry_run:
-            write_png(destination, cropped, args.png_compression)
+            write_png(destination, cropped, args.png_compression, look)
 
         written += 1
 
