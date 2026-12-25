@@ -58,10 +58,20 @@ SCENES = Model(
     88,
 )
 
+# Apache 2.0, from OpenCV's model zoo.
+FACES = Model(
+    "face_recognition_sface_2021dec.onnx",
+    "https://huggingface.co/opencv/face_recognition_sface/resolve/"
+    "3d7082438a6e4551e840c9b2bb60b71e8da4b524/face_recognition_sface_2021dec.onnx",
+    "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
+    39,
+)
+
 # What each `descan-timeline` command needs.
 MODELS = {
     "stamps": (TEXT_DETECTOR, TEXT_READER),
     "events": (SCENES,),
+    "faces": (FACES,),
 }
 
 

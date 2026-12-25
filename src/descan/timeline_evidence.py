@@ -18,11 +18,12 @@ GROUPS = {
     "sidecar": "Dates only in the sidecar",
     "stamp": "Dates printed on the photo",
     "event": "Same event or scene",
+    "face": "Dated by a face",
     "clock": "Camera clock corrections",
     "check": "Dates to check",
     "undated": "No date",
 }
-GUESSES = ("event", "clock")  # groups whose dates come from other photos
+GUESSES = ("event", "clock", "face")  # groups whose dates come from other photos
 CLAIMS = ("capture", "digitized", "filename")  # kinds that can date a photo
 SCANNER = re.compile(
     r"scan|perfection|expression \d|opticfilm|coolscan|v[5-8]\d\d photo", re.IGNORECASE
