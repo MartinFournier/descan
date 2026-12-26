@@ -1,6 +1,8 @@
+import random
+
 import pytest
 
-from descan.check import Crop, suspects
+from descan.check import Crop, _counts, suspects
 
 
 def crops(**sizes):
@@ -39,3 +41,36 @@ def test_crops_at_the_edge_are_listed_unless_most_are():
     against = [Crop(f"e{n}", 150, 101, ("top",)) for n in range(9)]
     ((name, why),) = suspects([*crops(**USUAL), *against])
     assert name == "9 crops" and "Fine if" in why
+
+
+def test_index_counts_agree_with_pairwise_size_checks():
+    def alike(value, target, below=0.06):
+        return -below <= value / target - 1 <= 0.06
+
+    rng = random.Random(501)
+    cases = [
+        (100, 200),
+        (200, 100),
+        (100, 100),  # both orientations could match a half of 100 x 200
+        (100, 100),  # identical dimensions, distinct crops
+        (85, 94),
+        (94, 106),
+        (106, 106),
+        (212, 188),
+        *((rng.uniform(70, 240), rng.uniform(70, 240)) for _ in range(200)),
+    ]
+    source = [Crop(str(i), *size) for i, size in enumerate(cases)]
+    indexed = _counts(source)
+    for crop in source:
+        same = halves = 0
+        for other in source:
+            same += all(
+                alike(value, target)
+                for target, value in zip(crop.sides, other.sides, strict=True)
+            )
+            halves += any(
+                alike(across, wide) and alike(along, long / 2, 0.15)
+                for wide, long in (crop.sides, crop.sides[::-1])
+                for across, along in (other.sides, other.sides[::-1])
+            )
+        assert indexed[crop.sides] == (same, halves)
