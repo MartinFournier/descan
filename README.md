@@ -46,7 +46,9 @@ listed, and wrong ones missed.
 Scans of the same name, in two folders for example, are refused: their crops would
 share names. If the output directory has crops of a different scan of that name from an
 earlier run, the new scan isn't split and the run ends with an error, even with `--overwrite`:
-delete the old crops first if you do want to replace them.
+move the old crops and their sidecars out first if you do want to replace them.
+Existing crops must match the corresponding print, even if they were rotated
+or trimmed. A different matching print cannot authorize an overwrite.
 
 | Flag | Purpose |
 |------|---------|
@@ -97,7 +99,8 @@ Drag boxes; a full-window crosshair gives precise corners. **u** undo, **c**
 clear, **ENTER**/**ESC** done. Saves `<stem>_pNN.png`, auto-oriented, numbered
 after existing crops. `--replace` deletes the original and writes its `_pNN`
 pieces (skipped files untouched). A directory argument walks each image; no box
-means skip.
+means skip. An output that aliases a queued input or is claimed by an XMP
+is refused before writing any piece.
 
 ## `descan-turn`
 
@@ -112,7 +115,8 @@ there. Photos with an orange label are shown turned already, because of a face o
 upright prints the date sideways.
 
 Do this before dating. A turned photo is a new one to `descan-timeline`, so those with a
-decision in its usual index (not one from `--index`) or a sidecar are left out.
+decision in its usual index or a sidecar are left out. Pass `--index DIR`
+to protect decisions in a custom timeline index too.
 
 ## `descan-rename`
 

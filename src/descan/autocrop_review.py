@@ -234,11 +234,13 @@ def main() -> int:
 
     lid_lightness, lid_colour = LID_LIGHTNESS, NEUTRAL
     if args.blank:
+        blank_path = args.blank.expanduser().resolve()
         try:
-            blank = read_blank(args.blank.expanduser(), 1200)
+            blank = read_blank(blank_path, 1200)
         except (OSError, ValueError) as error:
             logging.error("Can't use %s as the blank scan: %s", args.blank, error)
             return 2
+        files = [path for path in files if not path.samefile(blank_path)]
         lightness, *colour = blank.lid
         lid_lightness, lid_colour = lightness - BELOW_LID, (colour[0], colour[1])
     if args.lid_lightness is not None:

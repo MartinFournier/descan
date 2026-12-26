@@ -230,3 +230,24 @@ def test_odd_crops_are_listed_whatever_the_resolution(tmp_path, monkeypatch, cap
     caplog.clear()
     assert split(monkeypatch, scans, out) == 0  # nothing new
     assert "second look" not in caplog.text
+
+
+@pytest.mark.parametrize("overwrite", [(), ("--overwrite",)])
+def test_shared_print_does_not_identify_its_sibling(tmp_path, monkeypatch, overwrite):
+    out = tmp_path / "out"
+    write_prints(tmp_path / "box1/scan001.png", 1, 2)
+    write_prints(tmp_path / "box2/scan001.png", 1, 4)
+    assert split(monkeypatch, tmp_path / "box1", out) == 0
+    before = {p.name: p.read_bytes() for p in out.iterdir()}
+    assert split(monkeypatch, tmp_path / "box2", out, *overwrite) == 1
+    assert {p.name: p.read_bytes() for p in out.iterdir()} == before
+
+
+def test_unverifiable_flat_crop_cannot_be_overwritten(tmp_path, monkeypatch):
+    out = tmp_path / "out"
+    write_scan(tmp_path / "box1/scan001.png", 40)
+    write_scan(tmp_path / "box2/scan001.png", 90)
+    assert split(monkeypatch, tmp_path / "box1", out) == 0
+    before = {p.name: p.read_bytes() for p in out.iterdir()}
+    assert split(monkeypatch, tmp_path / "box2", out, "--overwrite") == 1
+    assert {p.name: p.read_bytes() for p in out.iterdir()} == before
