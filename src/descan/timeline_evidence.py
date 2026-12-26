@@ -11,7 +11,7 @@ from datetime import date
 from pathlib import Path
 
 from descan.dates import DateRange, parse_date
-from descan.stamps import year_is_sure
+from descan.stamps import year_is_inferred, year_is_sure
 from descan.timeline_index import known_scans
 
 # Review groups, most trustworthy first.
@@ -180,6 +180,22 @@ def assess(photo: Photo, today: date) -> Assessment:
         # For the reviewer: neither good enough to approve in bulk, nor known bad.
         return Assessment(
             "check", metadata.suggested, [*metadata.reasons, *doubt], trusted=True
+        )
+
+    if year_is_inferred(photo.stamp or ""):
+        # A clipped date can look like a stamp with a missing apostrophe. Keep the
+        # possible interpretation for the reviewer, not as evidence from the photo.
+        return Assessment(
+            "check" if metadata.trusted else "stamp",
+            metadata.suggested if metadata.trusted else None,
+            [
+                *metadata.reasons,
+                f"Printed on the photo: {photo.stamp} (the year may be clipped)",
+                *doubt,
+            ],
+            photo.stamp_dates,
+            trusted=metadata.trusted,
+            own=metadata.own,
         )
 
     def agree(days: list[str], items: list[Evidence]) -> list[str]:

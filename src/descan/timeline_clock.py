@@ -9,6 +9,7 @@ from datetime import date, timedelta
 from itertools import groupby
 
 from descan.dates import DateRange, parse_date
+from descan.stamps import year_is_inferred
 from descan.timeline_evidence import Assessment, Photo, recorded_date
 from descan.timeline_plan import Decision
 
@@ -132,7 +133,10 @@ def clock_corrections(
                 if decisions.get(photo_id, Decision()).decided:
                     continue
                 fixed = _apply(recorded, shift)
-                printed = photos[photo_id].stamp_dates
+                photo = photos[photo_id]
+                printed = (
+                    [] if year_is_inferred(photo.stamp or "") else photo.stamp_dates
+                )
                 if (
                     not fixed
                     or fixed > today

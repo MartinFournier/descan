@@ -151,6 +151,8 @@ If a scan cannot be read, scan links stay uncertain until you fix or remove it a
 with OCR models that `descan-fetch-models` downloads once (31 MB). It misses some and
 misreads a few, so review shows each reading beside a picture of the print, and offers
 both dates when `3 4 '94` could be March or April. Nothing is approved for you.
+A short numeric stamp whose year has to be inferred is offered for review, not
+used as date evidence until you choose it.
 
 `events` finds photos of the same scene, including second scans of one print. In
 review, "Similar" shows a photo's look-alikes with their dates; select those taken
