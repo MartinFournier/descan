@@ -121,6 +121,9 @@ in texture and flips wrongly).
 
 ## Verifying
 
+`tests/test_pipeline.py` runs every command in turn on invented scans. It needs the
+`stamps` models, and doesn't cover faces or events.
+
 Visual. `descan-split <scans> <out> --dry-run --debug`, then `descan-montage
 <out>/debug` to tile the `*_detections.png` overlays into one grid and look —
 faster than logs. Log sanity: max `faces=` small; spread of `orientation +N`.
