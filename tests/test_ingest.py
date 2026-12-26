@@ -201,3 +201,28 @@ def test_something_in_no_crop_is_reported(tmp_path, monkeypatch, caplog):
     caplog.clear()
     split(monkeypatch, scans, tmp_path / "one", *blank, "--max-photos", 1)
     assert "full.png: something isn't in any crop" in caplog.text
+
+
+def test_odd_crops_are_listed_whatever_the_resolution(tmp_path, monkeypatch, caplog):
+    caplog.set_level("INFO")
+    scans, out = tmp_path / "scans", tmp_path / "out"
+    scans.mkdir()
+
+    def scan(name, dpi, *boxes):
+        image = np.full((1200, 1000, 3), 245, np.uint8)
+        for x, y, width, height in boxes:
+            image[y : y + height, x : x + width] = 60
+        size = (1000 * dpi // 100, 1200 * dpi // 100)
+        image = cv2.resize(image, size, interpolation=cv2.INTER_NEAREST)
+        Image.fromarray(image).save(scans / name, dpi=(dpi, dpi))
+
+    scan("a.png", 100, (100, 100, 600, 400), (100, 700, 600, 400))
+    scan("b.png", 200, (100, 100, 600, 400), (100, 700, 600, 400))
+    scan("c.png", 200, (0, 100, 600, 810))
+    assert split(monkeypatch, scans, out) == 0
+    listed = caplog.text.partition("Worth a second look:")[2]
+    assert "c_p01.png: twice the size" in listed
+    assert listed.count("_p0") == 1
+    caplog.clear()
+    assert split(monkeypatch, scans, out) == 0  # nothing new
+    assert "second look" not in caplog.text

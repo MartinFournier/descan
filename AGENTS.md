@@ -25,6 +25,7 @@ Core split into small modules (the split pipeline is `imageio` -> `detect` ->
 - `detect.py` — mask + boxes: `build_detection_mask`, `find_photo_detections`,
   the box merges, `expand_boxes_to_lid`, `crop_bounding_box`, `make_debug_image`.
 - `orient.py` — YuNet: `load_face_detector`, `auto_orient_photo`.
+- `check.py` — picks odd crops by size and position, for a list only.
 - `ingest.py` — the `descan-split` CLI (`parse_arguments`, `process_scan`, `main`).
 
 `cli.py` is the unified `descan <command>` dispatcher (and `--version`).
