@@ -16,7 +16,7 @@ from pathlib import Path
 from descan.dates import parse_date
 
 INDEX_NAME = "index.sqlite"
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 
 # Photos are keyed by a hash of their pixels' encoded data, so renames and
 # metadata edits keep their identity. Observations are what files say and are
@@ -201,6 +201,11 @@ UPDATE file SET stamp = '';
 """
 # Whether a date was approved with many others, so that nobody looked at this photo.
 BULK = "ALTER TABLE decision ADD COLUMN bulk INTEGER NOT NULL DEFAULT 0;"
+# Older individual and migrated bulk approvals cannot be told apart. Leave recorded
+# bulk approvals intact and require older dates matching the camera to be checked.
+APPROVAL_PROVENANCE = (
+    "UPDATE decision SET bulk = -1 WHERE status = 'dated' AND bulk = 0;"
+)
 # From version N to N + 1.
 UPGRADES = {
     0: SCHEMA,
@@ -217,6 +222,7 @@ UPGRADES = {
     11: CANDIDATES,
     12: DEVICES,
     13: BULK,
+    14: APPROVAL_PROVENANCE,
 }
 
 

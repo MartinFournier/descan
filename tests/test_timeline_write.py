@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 import pytest
 
-from descan import timeline
+from descan import rename_photos, timeline
 from descan import timeline_write as W
 from descan.exiftool import ExiftoolError, edit_sidecars
 from descan.timeline_evidence import assess, load_photos
@@ -948,7 +948,16 @@ def test_review_shared_sidecar_must_not_be_mutated(collection, operation):
     assert sidecar.read_bytes() == EDITED
 
 
-def test_dates_a_clock_correction_contradicts_are_held_back(collection, caplog):
+@pytest.mark.parametrize(
+    ("bulk", "origin"),
+    [
+        (True, 'approved with "Select all"'),
+        (None, "older approval with unknown provenance"),
+    ],
+)
+def test_dates_a_clock_correction_contradicts_are_held_back(
+    collection, caplog, bulk, origin
+):
     for name, day in {"a": "03:01", "b": "05:10", "c": "07:04"}.items():
         collection.add(
             f"{name}.jpg",
@@ -958,7 +967,7 @@ def test_dates_a_clock_correction_contradicts_are_held_back(collection, caplog):
             "-ExifIFD:SerialNumber=420115",
         )
     collection.run("scan")
-    collection.decide(b=dated("2008-05-XX", bulk=True, tag="Trip"))
+    collection.decide(b=dated("2008-05-XX", bulk=bulk, tag="Trip"))
     assert collection.run("write", "--apply") == 0
     sidecar = collection.photos / "b.jpg.xmp"
     earlier = sidecar.read_bytes()
@@ -967,7 +976,7 @@ def test_dates_a_clock_correction_contradicts_are_held_back(collection, caplog):
     # Two photos seen one by one show that the clock was a year slow.
     collection.decide(a=dated("2009-03-01"), c=dated("2009-07-04"))
     assert collection.run("write", "--apply") == 0
-    assert 'b.jpg: left out 2008-05-XX, approved with "Select all"' in caplog.text
+    assert f"b.jpg: left out 2008-05-XX, {origin}" in caplog.text
     assert "it may be 2009-05-10" in caplog.text
     assert sidecar.read_bytes() == earlier  # not taken out before someone chooses
     assert "2 sidecar(s) written" in caplog.text
@@ -986,6 +995,18 @@ def test_dates_a_clock_correction_contradicts_are_held_back(collection, caplog):
     ]
     assert [set(e) for e in entries if "tag" in e] == [{"id", "file", "status", "tag"}]
     assert [e["tag"] for e in entries if e.get("status") == "doubted"] == ["Trip"]
+    collection.monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "descan-rename",
+            str(collection.photos),
+            "--timeline",
+            str(collection.index / "plan.json"),
+        ],
+    )
+    assert rename_photos.main() == 0
+    assert "skip b.jpg (its date is in doubt" in caplog.text
 
     collection.decide(b=dated("2009-05-10", basis="clock"))
     collection.run("write", "--apply")
