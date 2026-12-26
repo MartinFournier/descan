@@ -54,7 +54,7 @@ class Decision:
     confirmed as the person being followed, or ABSENT; ``life`` lists the life events
     it belongs to. These only help to date photos and aren't exported. ``tag`` stands
     in the file name. ``bulk`` marks a date approved with others, unseen: it can't tell
-    that the camera's clock was right.
+    that the camera's clock was right. None means an older, unknown approval origin.
     """
 
     status: str | None = None
@@ -65,7 +65,7 @@ class Decision:
     person: int | None = None
     life: tuple[str, ...] = ()
     tag: str | None = None
-    bulk: bool = False
+    bulk: bool | None = False
 
     @property
     def decided(self) -> bool:
@@ -94,7 +94,7 @@ def load_decisions(db: sqlite3.Connection) -> dict[str, Decision]:
             row["person_face"],
             tuple(json.loads(row["life"] or "[]")),
             row["tag"],
-            bool(row["bulk"]),
+            None if row["bulk"] < 0 else bool(row["bulk"]),
         )
         for row in db.execute("SELECT * FROM decision ORDER BY photo_id")
     }
@@ -109,7 +109,13 @@ def save_decisions(db: sqlite3.Connection, changes: Mapping[str, Decision]) -> N
                 *values, life, tag, bulk = astuple(decision)
                 db.execute(
                     "INSERT INTO decision VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (photo_id, *values, json.dumps(life) if life else None, tag, bulk),
+                    (
+                        photo_id,
+                        *values,
+                        json.dumps(life) if life else None,
+                        tag,
+                        -1 if bulk is None else bulk,
+                    ),
                 )
 
 
