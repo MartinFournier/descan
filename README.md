@@ -330,8 +330,11 @@ coordinates of a photo's life event if it has none of its own.
 
 ## Development
 
+With [uv](https://docs.astral.sh/uv/), which installs the versions in `uv.lock`:
+
 ```bash
-pip install -e ".[dev]"
+uv sync --locked --extra dev
+source .venv/bin/activate
 ./scripts/gate.sh            # ruff and mypy (run before pushing)
 descan-fetch-models          # optional: without it, OCR tests are skipped
 pytest                       # tests
