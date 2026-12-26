@@ -229,3 +229,19 @@ def test_explicit_stamp_year_remains_evidence():
     dates = S.parse_stamp(text, TODAY)
     found = assess(Photo("x", [], stamp=text, stamp_dates=dates), TODAY)
     assert (found.suggested, found.trusted, found.own) == ("2001-08-03", True, dates)
+
+
+def test_inferred_numeric_stamp_leaves_independently_trusted_metadata_alone():
+    text = "5 1 09"
+    day = "2009-05-01"
+    stamp_dates = S.parse_stamp(text, TODAY)
+    assert stamp_dates == [day, "2009-01-05"]
+    photo = Photo(
+        "x",
+        [Path("/x.jpg")],
+        stamp=text,
+        stamp_dates=stamp_dates,
+        evidence=[Evidence("sidecar", "XMP:DateCreated", "capture", day, day)],
+    )
+    found = assess(photo, TODAY)
+    assert (found.group, found.suggested, found.own) == ("sidecar", day, [day])
