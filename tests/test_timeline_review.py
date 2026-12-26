@@ -489,3 +489,34 @@ def test_printed_dates_offer_options_and_limit_batches(setup, monkeypatch):
     chosen = {"group": "stamp"}
     with pytest.raises(ReviewError, match="page by page"):
         review.decide({"action": "accept", "filter": chosen, "revision": 0})
+
+
+def test_inferred_stamp_requires_explicit_choice_and_choice_is_evidence(setup):
+    db, directory, _ = setup
+    db.execute(
+        "INSERT INTO stamp VALUES (?, ?, ?, ?, ?)",
+        (
+            "scan1",
+            2,
+            "02 4 2",
+            0.9,
+            '["2002-04-02"]',
+        ),
+    )
+    review = Review(db, directory, ROOT)
+    shown = {photo["id"]: photo for photo in review.listing({})["photos"]}
+    assert shown["scan1"]["options"] == ["2002-04-02"]
+    assert shown["scan1"]["suggested"] is None
+    with pytest.raises(ReviewError, match="no usable suggestion"):
+        review.decide({"action": "accept", "ids": ["scan1"], "revision": 0})
+    review.decide(
+        {
+            "action": "date",
+            "ids": ["scan1"],
+            "date": "2002-04-02",
+            "offered": True,
+            "revision": 0,
+        }
+    )
+    chosen = P.load_decisions(db)["scan1"]
+    assert (chosen.date, chosen.basis) == ("2002-04-02", None)
