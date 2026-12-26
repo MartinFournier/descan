@@ -182,22 +182,6 @@ def assess(photo: Photo, today: date) -> Assessment:
             "check", metadata.suggested, [*metadata.reasons, *doubt], trusted=True
         )
 
-    if year_is_inferred(photo.stamp or ""):
-        # A clipped date can look like a stamp with a missing apostrophe. Keep the
-        # possible interpretation for the reviewer, not as evidence from the photo.
-        return Assessment(
-            "check" if metadata.trusted else "stamp",
-            metadata.suggested if metadata.trusted else None,
-            [
-                *metadata.reasons,
-                f"Printed on the photo: {photo.stamp} (the year may be clipped)",
-                *doubt,
-            ],
-            photo.stamp_dates,
-            trusted=metadata.trusted,
-            own=metadata.own,
-        )
-
     def agree(days: list[str], items: list[Evidence]) -> list[str]:
         spans = [parse_date(day) for day in days]
         recorded = [_span(item) for item in items]
@@ -213,6 +197,25 @@ def assess(photo: Photo, today: date) -> Assessment:
     agreeing = agree(
         photo.stamp_dates, [e for e in claims if not _scan_doubt(photo, e.date)]
     )
+    if year_is_inferred(photo.stamp or ""):
+        if metadata.trusted and not doubt and agreeing:
+            # The metadata is independently usable. Do not add the stamp to it.
+            return metadata
+        # A clipped date can look like a stamp with a missing apostrophe. Keep the
+        # possible interpretation for the reviewer, not as evidence from the photo.
+        return Assessment(
+            "check" if metadata.trusted else "stamp",
+            metadata.suggested if metadata.trusted else None,
+            [
+                *metadata.reasons,
+                f"Printed on the photo: {photo.stamp} (the year may be clipped)",
+                *doubt,
+            ],
+            photo.stamp_dates,
+            trusted=metadata.trusted,
+            own=metadata.own,
+        )
+
     printed = f"Printed on the photo: {photo.stamp}"
     if metadata.trusted:
         one = len(photo.stamp_dates) == 1 and year_is_sure(photo.stamp or "")
