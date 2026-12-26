@@ -136,7 +136,7 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument(
         "--overwrite",
         action="store_true",
-        help="Replace existing output PNG files.",
+        help="Replace existing crops of the same scan.",
     )
     parser.add_argument(
         "--dry-run",
@@ -291,11 +291,11 @@ def process_scan(
     }
     ours = re.compile(re.escape(input_path.stem) + r"_p\d+\.png")
     earlier = [p for p in output_directory.iterdir() if ours.fullmatch(p.name)]
-    if earlier and not args.overwrite and not cut_from(image, earlier, crops):
+    if earlier and not cut_from(image, earlier, crops):
         raise ValueError(
             f"not split, as {output_directory} has crops of another scan of that name. "
-            f"Rename {input_path}, or split it into its own output directory. If it is "
-            "the same scan and you edited the crops, there is nothing to do"
+            f"Rename {input_path}, or split it into its own output directory. If you "
+            "edited those crops or scanned the prints again, delete the old crops first"
         )
 
     if args.debug:

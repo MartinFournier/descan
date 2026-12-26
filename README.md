@@ -45,8 +45,8 @@ prints?), long and narrow ones, and those that reach the scan's edge. Correct cr
 listed, and wrong ones missed.
 Scans of the same name, in two folders for example, are refused: their crops would
 share names. If the output directory has crops of a different scan of that name from an
-earlier run, the new scan isn't split and the run ends with an error; `--overwrite`
-replaces them without asking.
+earlier run, the new scan isn't split and the run ends with an error, even with `--overwrite`:
+delete the old crops first if you do want to replace them.
 
 | Flag | Purpose |
 |------|---------|
