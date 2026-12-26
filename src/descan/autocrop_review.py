@@ -17,7 +17,7 @@ Controls:
     q / ESC                     quit (remaining files untouched)
 
 Flagged files are moved into a ``to-split/`` subfolder, ready to re-split with
-``manualcrop.py <folder>/to-split <folder> --replace``.
+``descan-crop <folder>/to-split <folder> --replace``.
 
 Example:
     descan-trim ~/Photos/split
@@ -288,7 +288,7 @@ def main() -> int:
                 left += 1
         logging.info(
             "%d flagged crop(s) in %s. Re-split them with:\n"
-            "  manualcrop.py %s %s --replace",
+            "  descan-crop %s %s --replace",
             len(flagged) - left,
             to_split,
             to_split,
