@@ -1,5 +1,6 @@
 import errno
 import os
+import shlex
 import sys
 
 import cv2
@@ -64,6 +65,20 @@ def test_flagged_crops_never_overwrite_each_other(tmp_path, trim, caplog):
     assert flagged.read_bytes() == second
     assert trim("f", tmp_path, "--recursive") == 0  # already there
     assert flagged.read_bytes() == second
+
+
+def test_the_command_for_flagged_crops_can_be_pasted(tmp_path, trim, caplog):
+    folder = tmp_path / "Mum's photos"
+    write_crop(folder / "x_p01.png")
+    caplog.set_level("INFO")
+    assert trim("f", folder) == 0
+    command = caplog.text.split("Re-split them with:\n")[1].splitlines()[0]
+    assert shlex.split(command) == [
+        "descan-crop",
+        str(folder / "to-split"),
+        str(folder),
+        "--replace",
+    ]
 
 
 def test_only_png_crops_are_trimmed(tmp_path, trim, caplog):
