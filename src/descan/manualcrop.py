@@ -50,10 +50,13 @@ import numpy as np
 from descan.cliargs import add_png_compression, add_recursive
 from descan.imageio import (
     SUPPORTED_EXTENSIONS,
+    file_identity,
     find_input_files,
+    folded_name,
     read_image,
     read_look,
     same_output,
+    sidecar_claims,
     write_png,
 )
 from descan.orient import (
@@ -214,7 +217,13 @@ def select_boxes(
     return boxes
 
 
-def process_scan(path: Path, args: argparse.Namespace, detector) -> int:
+def process_scan(
+    path: Path,
+    args: argparse.Namespace,
+    detector,
+    protected_paths: set[tuple[Path, str]],
+    protected_files: set[tuple[int, int]],
+) -> int:
     image = read_image(path)
     look = read_look(path)
 
@@ -232,11 +241,31 @@ def process_scan(path: Path, args: argparse.Namespace, detector) -> int:
     # Existing pieces are never cleared: another file of this name may have made them.
     start = 1 if args.overwrite else next_start_index(args.output_directory, path.stem)
 
-    written = 0
-    for offset, (x0, y0, x1, y1) in enumerate(boxes):
-        index = start + offset
-        destination = args.output_directory / f"{path.stem}_p{index:02d}.png"
+    destinations = [
+        args.output_directory / f"{path.stem}_p{start + offset:02d}.png"
+        for offset in range(len(boxes))
+    ]
+    existing = {
+        folded_name(entry.name): entry for entry in args.output_directory.iterdir()
+    }
+    for destination in destinations:
+        key = folded_name(destination.name)
+        other = existing.get(key)
+        if destination.is_symlink() or (other is not None and other != destination):
+            raise ValueError(f"crop output aliases another path: {destination}")
+        if (destination.parent, key) in protected_paths or (
+            destination.exists() and file_identity(destination) in protected_files
+        ):
+            raise ValueError(f"crop output would replace an input: {destination}")
+        if sidecar_claims(destination, existing.keys()):
+            raise ValueError(f"crop output is claimed by a sidecar: {destination}")
+    if args.replace and sidecar_claims(
+        path, {folded_name(entry.name) for entry in path.parent.iterdir()}
+    ):
+        raise ValueError(f"cannot replace the original with a sidecar: {path}")
 
+    written = 0
+    for destination, (x0, y0, x1, y1) in zip(destinations, boxes, strict=True):
         if destination.exists() and not args.overwrite:
             logging.warning("%s: exists; skipping (use --overwrite)", destination.name)
             continue
@@ -253,7 +282,9 @@ def process_scan(path: Path, args: argparse.Namespace, detector) -> int:
             cropped = rotate_right_angle(cropped, 1)
             rotation = 90
 
-        write_png(destination, cropped, args.png_compression, look)
+        write_png(
+            destination, cropped, args.png_compression, look, overwrite=args.overwrite
+        )
         logging.info(
             "  %s: %dx%d, orientation +%d°, faces=%d",
             destination.name,
@@ -312,16 +343,23 @@ def main() -> int:
 
     detector = None if args.no_auto_orient else load_face_detector()
 
-    total = 0
+    protected_paths = {
+        (path.parent.resolve(), folded_name(path.name)) for path in scans
+    }
+    protected_files = {file_identity(path) for path in scans}
+    total = failures = 0
     for number, path in enumerate(scans, start=1):
         logging.info("[%d/%d] %s", number, len(scans), path.name)
         try:
-            total += process_scan(path, args, detector)
+            total += process_scan(
+                path, args, detector, protected_paths, protected_files
+            )
         except Exception as error:  # keep going to the next scan
+            failures += 1
             logging.error("%s: %s", path.name, error)
 
     logging.info("Wrote %d crop%s", total, "" if total == 1 else "s")
-    return 0
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":

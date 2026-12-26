@@ -135,3 +135,36 @@ def test_a_printed_date_says_which_way_is_up():
         found, why = T.suggest(rotate_right_angle(photo, sideways), True)
         assert (found + sideways) % 4 == 0
         assert why == ("date" if sideways else "")
+
+
+def test_turn_protects_custom_index_and_every_sidecar(tmp_path, turn):
+    folder = tmp_path / "crops"
+    before = crops(folder, 4)
+    (folder / "p00_01.png.xmp").write_text("Darktable duplicate")
+    (folder / "p01.jpg").write_bytes(b"other owner")
+    (folder / "p01.xmp").write_text("shared sidecar")
+    custom = tmp_path / "custom"
+    db = open_index(custom, create=True)
+    store(db, PhotoFile(folder / "p02.png", "s", "p02.png"))
+    save_decisions(db, {"p02.png": Decision("dated", "2004-XX-XX")})
+    db.commit()
+    db.close()
+    assert turn("1\r", folder, "--index", custom, "--no-suggest") == 0
+    assert turns(folder, before) == {
+        "p00.png": 0,
+        "p01.png": 0,
+        "p02.png": 0,
+        "p03.png": 1,
+    }
+    assert turn("", folder, "--index", tmp_path / "missing", "--no-suggest") == 2
+
+
+def test_turn_rechecks_sidecars_at_save(tmp_path, turn):
+    folder = tmp_path / "crops"
+    before = crops(folder, 1)
+    path = folder / "p00.png"
+    tile = T.prepare(path, 100, False, False)
+    tile.turns = 1
+    (folder / "p00_01.png.xmp").write_text("appeared since review")
+    assert T.save([tile], 6) == (0, 1)
+    assert turns(folder, before)["p00.png"] == 0

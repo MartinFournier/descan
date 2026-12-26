@@ -86,3 +86,34 @@ def test_crops_keep_the_colour_profile_and_resolution(tmp_path, crop):
     assert crop(tmp_path / "x.png", tmp_path) == 0
     assert read_look(tmp_path / "x_p01.png") == read_look(tmp_path / "x.png")
     assert read_look(tmp_path / "x_p01.png").profile == profile
+
+
+@pytest.mark.parametrize("kind", ["same-directory", "hardlink", "symlink", "case"])
+def test_overwrite_cannot_replace_queued_input(tmp_path, crop, monkeypatch, kind):
+    scans, out = tmp_path / "scans", tmp_path / "out"
+    fill(scans, "x.png")
+    fill(scans, "X_P01.PNG" if kind == "case" else "x_p01.png")
+    source = next(p for p in scans.iterdir() if p.name != "x.png")
+    keep = source.read_bytes()
+    if kind in {"hardlink", "symlink"}:
+        out.mkdir()
+        if kind == "hardlink":
+            (out / "x_p01.png").hardlink_to(source)
+        else:
+            (out / "x_p01.png").symlink_to(source)
+    else:
+        out = scans
+    boxes = iter([[(0, 0, 6, 6)], []])
+    monkeypatch.setattr(manualcrop, "select_boxes", lambda *_: next(boxes))
+    assert crop(scans, out, "--overwrite", "--replace") == 1
+    assert source.read_bytes() == keep
+    assert (scans / "x.png").is_file()
+
+
+@pytest.mark.parametrize("sidecar", ["x_p01.png.xmp", "X_P01.XMP", "x_p01_01.png.xmp"])
+def test_cannot_attach_orphan_sidecar_to_new_crop(tmp_path, crop, sidecar):
+    fill(tmp_path, "x.png")
+    (tmp_path / sidecar).write_text("unrelated edits")
+    assert crop(tmp_path / "x.png", tmp_path, "--replace") == 1
+    assert names(tmp_path) == {"x.png"}
+    assert (tmp_path / sidecar).read_text() == "unrelated edits"

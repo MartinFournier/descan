@@ -52,3 +52,15 @@ def test_replacing_a_file_keeps_its_link_and_permissions(tmp_path):
     assert np.array_equal(read_image(real), NOISE)
     assert real.stat().st_mode & 0o777 == 0o640
     assert len(list(tmp_path.iterdir())) == 2
+
+
+def test_exclusive_png_write_leaves_the_existing_name_intact(tmp_path):
+    from descan.imageio import write_png
+
+    path = tmp_path / "reserved.png"
+    before = b"already here"
+    path.write_bytes(before)
+    with pytest.raises(FileExistsError):
+        write_png(path, np.zeros((6, 8, 3), np.uint8), 0, overwrite=False)
+    assert path.read_bytes() == before
+    assert list(tmp_path.iterdir()) == [path]
