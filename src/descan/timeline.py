@@ -355,6 +355,8 @@ def run_review(
 
 
 def run_export(photos: Path, directory: Path, output: Path | None) -> int:
+    from descan.timeline_clock import hold_doubted
+    from descan.timeline_evidence import load_photos
     from descan.timeline_plan import load_decisions, looks_like_plan, write_plan
 
     db = open_index(directory)
@@ -372,7 +374,9 @@ def run_export(photos: Path, directory: Path, output: Path | None) -> int:
         decisions = load_decisions(db)
         if not any(d.settled for d in decisions.values()):
             raise ValueError("There are no decisions to export yet; run `review`")
-        count = write_plan(target, decisions, names)
+        known = {photo.id: photo for photo in load_photos(db)}
+        kept = hold_doubted(known, decisions, date.today())
+        count = write_plan(target, kept, names)
     finally:
         db.close()
     logging.info("Wrote %d decision(s) to %s", count, target)

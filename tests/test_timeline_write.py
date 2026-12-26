@@ -946,3 +946,46 @@ def test_review_shared_sidecar_must_not_be_mutated(collection, operation):
         status = collection.run("write", "--apply")
     assert status == 0
     assert sidecar.read_bytes() == EDITED
+
+
+def test_dates_a_clock_correction_contradicts_are_held_back(collection, caplog):
+    for name, day in {"a": "03:01", "b": "05:10", "c": "07:04"}.items():
+        collection.add(
+            f"{name}.jpg",
+            f"-DateTimeOriginal=2008:{day} 10:11:12",
+            "-ExposureTime=1/60",
+            "-Model=Canon",
+            "-ExifIFD:SerialNumber=420115",
+        )
+    collection.run("scan")
+    collection.decide(b=dated("2008-05-XX", bulk=True, tag="Trip"))
+    assert collection.run("write", "--apply") == 0
+    sidecar = collection.photos / "b.jpg.xmp"
+    earlier = sidecar.read_bytes()
+    assert "Select all" not in caplog.text
+
+    # Two photos seen one by one show that the clock was a year slow.
+    collection.decide(a=dated("2009-03-01"), c=dated("2009-07-04"))
+    assert collection.run("write", "--apply") == 0
+    assert 'b.jpg: left out 2008-05-XX, approved with "Select all"' in caplog.text
+    assert "it may be 2009-05-10" in caplog.text
+    assert sidecar.read_bytes() == earlier  # not taken out before someone chooses
+    assert "2 sidecar(s) written" in caplog.text
+    assert collection.run("write", "--undo", "--apply") == 0
+    collection.run("write", "--apply")
+    assert not sidecar.exists()
+
+    # The plan keeps the tag, which nothing contradicts.
+    caplog.clear()
+    assert collection.run("export") == 0
+    assert "b.jpg: left out 2008-05-XX" in caplog.text
+    entries = json.loads((collection.index / "plan.json").read_text())["photos"]
+    assert sorted((e.get("date"), e.get("tag")) for e in entries if "date" in e) == [
+        ("2009-03-01", None),
+        ("2009-07-04", None),
+    ]
+    assert [set(e) for e in entries if "tag" in e] == [{"id", "file", "tag"}]
+
+    collection.decide(b=dated("2009-05-10", basis="clock"))
+    collection.run("write", "--apply")
+    assert sidecar.exists()
