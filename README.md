@@ -13,7 +13,8 @@ Run in order. The first is automatic, the rest are quick manual passes:
 1. **`descan-split`** splits each scan into one PNG per photo.
 2. **`descan-trim`** trims leftover white lid margins.
 3. **`descan-crop`** hand-fixes misses and bad splits.
-4. **`descan-rename`** writes dated, ordered filenames.
+4. **`descan-turn`** turns photos that are still sideways.
+5. **`descan-rename`** writes dated, ordered filenames.
 
 ## Setup
 
@@ -22,8 +23,8 @@ python -m venv .venv
 .venv/bin/pip install -e .
 ```
 
-Installs the `descan-split`, `descan-trim`, `descan-crop`, `descan-rename`,
-`descan-montage`, `descan-timeline` and `descan-fetch-models` commands, plus a
+Installs the `descan-split`, `descan-trim`, `descan-crop`, `descan-turn`,
+`descan-rename`, `descan-montage`, `descan-timeline` and `descan-fetch-models` commands, plus a
 unified `descan <command>` dispatcher
 (`descan --version`, `descan --help`). Python 3.12 or later; the
 YuNet model ships inside the package. `descan-rename` and `descan-timeline` also
@@ -76,6 +77,21 @@ clear, **ENTER**/**ESC** done. Saves `<stem>_pNN.png`, auto-oriented, numbered
 after existing crops. `--replace` deletes the original and writes its `_pNN`
 pieces (skipped files untouched). A directory argument walks each image; no box
 means skip.
+
+## `descan-turn`
+
+```bash
+descan-turn ~/Out
+```
+
+Shows nine PNG crops a page. **1**-**9** turns that photo a quarter turn, **ENTER**
+saves the page and goes on, **b** goes back, **q** quits and says how to go on from
+there. Photos with an orange label are shown turned already, because of a face or, after
+`descan-fetch-models stamps`, the date printed on them. That can be wrong: a camera held
+upright prints the date sideways.
+
+Do this before dating. A turned photo is a new one to `descan-timeline`, so those with a
+decision in its usual index (not one from `--index`) or a sidecar are left out.
 
 ## `descan-rename`
 
@@ -314,5 +330,5 @@ downloads [SFace](https://huggingface.co/opencv/face_recognition_sface), Apache 
 Vibe coded, tuned against one person's scans, provided as-is (see
 [LICENSE](LICENSE)). It can crop wrong, miss photos, or mis-orient them. Keep
 your originals and review output before deleting anything. Input scans are never
-modified, but `descan-crop --replace` and `descan-trim` overwrite or delete
+modified, but `descan-crop --replace`, `descan-trim` and `descan-turn` overwrite or delete
 *crops* on purpose.

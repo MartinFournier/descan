@@ -9,7 +9,7 @@ import shutil
 import sqlite3
 from collections import defaultdict
 from collections.abc import Iterator
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -242,6 +242,19 @@ def orphaned_indexes() -> list[Path]:
         if row and not Path(row[0]).exists():
             folders.append(Path(row[0]))
     return folders
+
+
+def decided_files() -> set[Path]:
+    """Photos with a decision in any collection, where they were last scanned."""
+    found: set[Path] = set()
+    for path in data_directory().glob(f"*/{INDEX_NAME}"):
+        with (
+            suppress(sqlite3.Error),  # not ours, or damaged
+            closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as db,
+        ):
+            rows = db.execute("SELECT path FROM file JOIN decision USING (photo_id)")
+            found.update(Path(row[0]) for row in rows)
+    return found
 
 
 def _has_decisions(directory: Path) -> bool:

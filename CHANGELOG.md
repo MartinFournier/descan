@@ -8,6 +8,7 @@ project follows [Semantic Versioning](https://semver.org/).
 ### Added
 
 - `descan-rename`: HEIC/HEIF support.
+- `descan-turn`: turn sideways crops, with suggestions from faces and printed dates.
 - `descan-timeline build`: run every step, then open the review.
 - `descan-timeline scan`: read-only, resumable index of date evidence and
   thumbnails. Adds the `pillow-heif` dependency.

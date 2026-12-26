@@ -23,6 +23,7 @@ def test_cli_lists_expected_subcommands():
         "split",
         "trim",
         "crop",
+        "turn",
         "rename",
         "montage",
         "timeline",
