@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import os
+import secrets
+import shutil
 import struct
 import unicodedata
 import zlib
 from collections import defaultdict
 from collections.abc import Collection, Iterable
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -103,7 +107,11 @@ def _chunk(kind: bytes, data: bytes) -> bytes:
 def write_png(
     path: Path, image: np.ndarray, compression: int, look: Look | None = None
 ) -> None:
-    """Write an image as PNG, supporting non-ASCII paths."""
+    """
+    Write an image as PNG, supporting non-ASCII paths.
+
+    A file already there is replaced in one step, so it is never left half written.
+    """
     success, encoded = cv2.imencode(
         ".png",
         image,
@@ -121,7 +129,18 @@ def write_png(
         extra += _chunk(b"pHYs", struct.pack(">IIB", per_metre, per_metre, 1))
     data = encoded.tobytes()
     header = 33  # signature and IHDR, which these must follow
-    path.write_bytes(data[:header] + extra + data[header:])
+    path = path.resolve()  # write to the file behind a link, not over the link
+    temporary = path.with_name(f".descan_{secrets.token_hex(4)}.tmp")
+    try:
+        with temporary.open("xb") as file:
+            file.write(data[:header] + extra + data[header:])
+            file.flush()
+            os.fsync(file.fileno())
+        with suppress(OSError):  # a new file, or a drive without permissions
+            shutil.copymode(path, temporary)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def resize_for_detection(
