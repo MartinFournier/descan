@@ -15,7 +15,7 @@ docs-only changes (`*.md`). CI runs the same checks, and the tests.
 
 ## Layout
 
-Installable package `descan` under `src/descan/` (`pip install -e ".[dev]"`).
+Installable package `descan` under `src/descan/` (`uv sync --locked --extra dev`).
 The YuNet model is package data at `src/descan/assets/`.
 
 Core split into small modules (the split pipeline is `imageio` -> `detect` ->
@@ -72,6 +72,8 @@ Core split into small modules (the split pipeline is `imageio` -> `detect` ->
 ## Environment gotchas
 
 - Python 3.14, venv at `.venv/`.
+- After changing dependencies in `pyproject.toml`, run `uv lock` and commit `uv.lock` too:
+  CI installs with `--locked` and fails if they differ.
 - `opencv-python` 5.x: `cv2.CascadeClassifier` is **gone** (`cv2/data/` ships no
   Haar XMLs). Orientation uses `cv2.FaceDetectorYN` (YuNet), model vendored at
   `assets/face_detection_yunet_2023mar.onnx`. Loading prints a harmless
