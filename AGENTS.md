@@ -34,6 +34,8 @@ Core split into small modules (the split pipeline is `imageio` -> `detect` ->
   notes below are it).
 - `descan-trim` = `autocrop_review.py` — GUI, trim white lid margins.
 - `descan-crop` = `manualcrop.py` — GUI, draw boxes for missed/mis-split photos.
+- `descan-turn` = `turn_photos.py` — GUI, turn sideways crops. Faces, then printed dates
+  suggest a turn; nothing is saved unseen. Changes the photo id, so never after dating.
 - `descan-rename` = `rename_photos.py` — dated renaming from `.xmp`/EXIF.
   Every move goes through `safe_rename.py`: never overwrite, and keep a record so
   an interrupted run can be undone. Never call `Path.rename` on photos: it overwrites;

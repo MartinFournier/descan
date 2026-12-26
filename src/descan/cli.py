@@ -11,6 +11,7 @@ SUBCOMMANDS = {
     "split": "descan.ingest",
     "trim": "descan.autocrop_review",
     "crop": "descan.manualcrop",
+    "turn": "descan.turn_photos",
     "rename": "descan.rename_photos",
     "montage": "descan.montage",
     "timeline": "descan.timeline",
