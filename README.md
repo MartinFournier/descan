@@ -8,13 +8,28 @@ own file.
 
 ## Pipeline
 
-Run in order. The first is automatic, the rest are quick manual passes:
+Run in order. The first step is automatic, the others are quick manual passes:
 
-1. **`descan-split`** splits each scan into one PNG per photo.
-2. **`descan-trim`** trims leftover white lid margins.
+1. **`descan-split`** splits each scan into one PNG per photo. For better results, first
+   [scan the empty bed](#blank-scan).
+2. **`descan-trim`** trims leftover lid margins.
 3. **`descan-crop`** hand-fixes misses and bad splits.
-4. **`descan-turn`** turns photos that are still sideways.
-5. **`descan-rename`** writes dated, ordered filenames.
+4. **`descan-turn`** turns photos that are still sideways. Do it before dating.
+5. **`descan-timeline`** (optional) finds dates and lets you choose them.
+6. **`descan-rename`** writes dated, ordered filenames.
+
+```bash
+descan-fetch-models                                   # once, to read and match photos
+descan-split ~/Scans ~/Photos --blank ~/Scans/blank.png
+descan-trim ~/Photos --blank ~/Scans/blank.png
+descan-crop ~/Photos/to-split ~/Photos --replace      # what you flagged in descan-trim
+descan-turn ~/Photos
+descan-timeline build ~/Photos --scans ~/Scans        # ends with the review
+descan-timeline export ~/Photos --output ~/plan.json
+descan-rename ~/Photos --timeline ~/plan.json         # lists; add --apply to do it
+descan-timeline scan ~/Photos                         # learn the new names
+descan-timeline write ~/Photos                        # optional: dates in sidecars
+```
 
 ## Setup
 
@@ -24,11 +39,10 @@ python -m venv .venv
 ```
 
 Installs the `descan-split`, `descan-trim`, `descan-crop`, `descan-turn`,
-`descan-rename`, `descan-montage`, `descan-timeline` and `descan-fetch-models` commands, plus a
-unified `descan <command>` dispatcher
-(`descan --version`, `descan --help`). Python 3.12 or later; the
-YuNet model ships inside the package. `descan-rename` and `descan-timeline` also
-need the `exiftool` system package on PATH.
+`descan-rename`, `descan-montage`, `descan-timeline` and `descan-fetch-models`
+commands, plus a unified `descan <command>` dispatcher (`descan --version`,
+`descan --help`). Python 3.12 or later; the YuNet model ships inside the package.
+`descan-rename` and `descan-timeline` also need the `exiftool` system package on PATH.
 
 ## `descan-split`
 
@@ -38,17 +52,22 @@ descan-split ~/Scans ~/Out                     # write crops
 ```
 
 Each photo is written whole (not cropped or deskewed) as `<scan>_pNN.png`, with the
-scan's colour profile and DPI, then auto-oriented via face detection. Eyeball the `--debug` overlays before a real
-run; `descan-montage ~/Out/debug` tiles them into one grid to scan at a glance.
-The run ends with the crops most worth a look: those twice the size of others (two
-prints?), long and narrow ones, and those that reach the scan's edge. Correct crops can be
-listed, and wrong ones missed.
-Scans of the same name, in two folders for example, are refused: their crops would
-share names. If the output directory has crops of a different scan of that name from an
-earlier run, the new scan isn't split and the run ends with an error, even with `--overwrite`:
-move the old crops and their sidecars out first if you do want to replace them.
-Existing crops must match the corresponding print, even if they were rotated
-or trimmed. A different matching print cannot authorize an overwrite.
+scan's colour profile and DPI, then auto-oriented via face detection.
+
+Look at the `--debug` overlays before a real run; `descan-montage ~/Out/debug` tiles them
+into one grid. The run ends with the crops most worth a look: those twice the size of
+others (two prints?), long and narrow ones, and those that reach the scan's edge. Good
+crops can be listed, and bad ones missed.
+
+Nothing is split if two scans have the same name, in two folders for example: their crops
+would share names. After an earlier run, a scan is refused, even with `--overwrite`, if:
+
+- a crop there came from another scan of that name;
+- a crop there can't be recognised, because it was edited or cut differently by hand.
+  Turned and trimmed ones are fine, unless they are too plain to compare;
+- a crop it would write already has a sidecar.
+
+Move those crops and their sidecars away, rename the scan, or use another output folder.
 
 | Flag | Purpose |
 |------|---------|
@@ -63,19 +82,24 @@ or trimmed. A different matching print cannot authorize an overwrite.
 | `--processing-size PX` | Detection resolution (`1200`); output is full-res. |
 | `--overwrite` / `--recursive` / `--verbose` | As named. |
 
-To calibrate for your scanner, clean the glass, close the lid on the empty bed, and scan it
-with the settings and area you use for photos. Then pass it on every run:
+### Blank scan
+
+Clean the glass, close the lid on the empty bed, and scan it with the settings and area
+you use for photos. Then pass it on every run:
 
 ```bash
 descan-split ~/Scans ~/Out --blank ~/Scans/blank.png
 ```
 
-Uneven light, a tinted lid and marks on the glass or lid are then no longer taken for
-photos, or photos for the lid. It only helps to find the photos: crops keep the scan's own
-pixels. Anything else on the bed that is in no crop, such as a nearly white print, is
-reported, and outlined in red with `--debug`. The blank may be in the scans folder, and isn't split. A scan of another area is
-split without it, with a warning. Turn off automatic exposure and colour if you can, and
-scan a new blank if you change settings or the glass gets marked.
+- Uneven light, a tinted lid and marks on the glass no longer hide photos or pass for
+  them. Crops keep the scan's own pixels.
+- Anything on the bed that is in no crop, such as a nearly white print, is reported, and
+  outlined in red with `--debug`. Prints that match the lid almost exactly are still
+  missed.
+- The blank may be in the scans folder; it isn't split. A scan of another area is split
+  without it, with a warning.
+- Turn off automatic exposure and colour if you can. Scan a new blank when you change
+  settings or the glass gets marked.
 
 ## `descan-trim`
 
@@ -84,9 +108,11 @@ descan-trim ~/Out
 ```
 
 Shows only PNG crops it would change, original beside trim. **y** accept, **n**
-skip, **f** flag, **q** quit. If your lid isn't white, add the `--blank` scan you made for
-`descan-split`. Flagged files move to `to-split/` for the next
-step, unless one of the same name is already there: re-split that one first.
+skip, **f** flag, **q** quit. Flagged files move to `to-split/` for the next step,
+unless one of the same name is already there: re-split that one first.
+
+If your lid isn't white, add `--blank` with your [blank scan](#blank-scan). A crop that
+can't be saved is left as it was.
 
 ## `descan-crop`
 
@@ -97,11 +123,12 @@ descan-crop ~/Out/to-split ~/Out --replace     # re-split bad crops in place
 
 Drag boxes; a full-window crosshair gives precise corners. **u** undo, **c**
 clear, **ENTER**/**ESC** done. Saves `<stem>_pNN.png`, auto-oriented, numbered
-after existing crops. `--replace` deletes the original and writes its `_pNN`
-pieces (skipped files untouched). It cannot be combined with `--overwrite`.
-A directory argument walks each image; no box
-means skip. An output that aliases a queued input or is claimed by an XMP
-is refused before writing any piece.
+after existing crops. A directory argument walks each image; no box means skip.
+
+`--replace` deletes the original once its `_pNN` pieces are written; skipped files stay.
+`--overwrite` numbers from `_p01` again, over existing crops. They can't be combined. An
+image is left alone if a piece would replace one of the images you are cropping, or if a
+sidecar belongs to a piece's name or to the original that `--replace` would delete.
 
 ## `descan-turn`
 
@@ -116,8 +143,8 @@ there. Photos with an orange label are shown turned already, because of a face o
 upright prints the date sideways.
 
 Do this before dating. A turned photo is a new one to `descan-timeline`, so those with a
-decision in its usual index or a sidecar are left out. Pass `--index DIR`
-to protect decisions in a custom timeline index too.
+sidecar or a decision are left out. If you keep the timeline index elsewhere, pass the
+same `--index DIR` here.
 
 ## `descan-rename`
 
@@ -128,25 +155,25 @@ descan-rename ~/Out --apply --fallback-date 1994-XX-XX
 descan-rename ~/Out --timeline plan.json              # approved dates
 ```
 
-Renames to `YYYY-MM-DD__<Name>_seqNNN__<clean>.ext` (a tag approved in
-`descan-timeline review` takes the place of `<Name>`), numbered `seqNNN` in ascending
-capture-date order. Date comes from each photo's `.xmp` sidecar (or EXIF) via
-`exiftool`, and the sidecar is renamed alongside. The name is cleaned: crop
-suffixes (`_pNN`), sheet markers (`2x/3x`), and trailing `_1` are stripped, so
-`3x_beach_p02` becomes `beach`; `--strip TOKEN` removes extra tokens (e.g.
-`--strip nickname`). Unknown date digits are written as `X` (`1994-08-XX`,
-`1994-XX-XX`) and sort after exact dates. Undated files use `--fallback-date`
-(or `XXXX-XX-XX`) and are reported. Re-running is idempotent and re-sequences
-after adds or deletes; a date found only in the filename is kept but reported as
-unverified. HEIC/HEIF files are renamed too (`descan-timeline` also reads them; the other
-commands skip them).
-`seqNNN` widens past 999 photos; older `_pNNN__` prefixes are converted.
+Renames to `YYYY-MM-DD__<Name>_seqNNN__<clean>.ext` (a tag approved in `descan-timeline
+review` takes the place of `<Name>`), numbered `seqNNN` in ascending capture-date order.
+Date comes from each photo's `.xmp` sidecar (or EXIF) via `exiftool`, and the sidecar is
+renamed alongside. The name is cleaned: crop suffixes (`_pNN`), sheet markers (`2x/3x`),
+and trailing `_1` are stripped, so `3x_beach_p02` becomes `beach`; `--strip TOKEN`
+removes extra tokens (e.g. `--strip nickname`). Unknown date digits are written as `X`
+(`1994-08-XX`, `1994-XX-XX`) and sort after exact dates. Undated files use
+`--fallback-date` (or `XXXX-XX-XX`) and are reported. Re-running is idempotent and
+re-sequences after adds or deletes; a date found only in the filename is kept but
+reported as unverified. HEIC/HEIF files are renamed too (`descan-timeline` also reads
+them; the other commands skip them). `seqNNN` widens past 999 photos; older `_pNNN__`
+prefixes are converted.
 
 No file is ever overwritten, even one that appears during the run. Drives that can't
-promise that, such as most NFS shares, are refused: work on a local copy. If a rename is interrupted, `descan-rename ~/Out
---recover` puts every file back under its old name. A photo that shares a sidecar
-with another file is skipped and reported. Only one rename of a folder can run at a
-time (not checked on Windows).
+promise that, such as most NFS shares, are refused: work on a local copy. If a rename is
+interrupted, `descan-rename ~/Out --recover` puts every file back under its old name. A
+photo that shares a sidecar with another file, or whose date the plan marks as doubtful,
+is skipped and reported. Only one rename of a folder can run at a time (not checked on
+Windows).
 
 ## `descan-timeline`
 
@@ -158,8 +185,8 @@ descan-timeline write ~/Photos                      # or list dates to put in si
 ```
 
 `build` can take a long time at first. Stop it whenever you like: the same command
-resumes, and later only looks at what is new. It runs these
-steps, which also work on their own:
+resumes, and later only looks at what is new. It runs these steps, which also work on
+their own:
 
 ```bash
 descan-timeline scan ~/Photos        # index dates and thumbnails; re-run to update
@@ -175,10 +202,10 @@ descan-timeline review ~/Photos          # decide dates in a browser
 
 Collects every date each photo and its sidecar carry, keeping conflicting values
 apart. Photos are never modified, nothing leaves your machine, and only
-`write --apply` changes sidecars. The index lives in `~/.local/share/descan/` (or `--index DIR`). Photos are
-recognised by their image data, so renaming or editing metadata is fine.
-Interrupted scans resume. Needs `exiftool`. If you move the photo folder, run `scan`
-once with `--moved-from OLD` to keep its index and decisions.
+`write --apply` changes sidecars. The index lives in `~/.local/share/descan/` (or
+`--index DIR`). Photos are recognised by their image data, so renaming or editing
+metadata is fine. Interrupted scans resume. Needs `exiftool`. If you move the photo
+folder, run `scan` once with `--moved-from OLD` to keep its index and decisions.
 
 The report sorts photos into camera dates, dates found only in a sidecar,
 dates printed on the photo, dates to check (conflicts, scanner dates, reset clocks),
@@ -195,8 +222,8 @@ If a scan cannot be read, scan links stay uncertain until you fix or remove it a
 with OCR models that `descan-fetch-models` downloads once (31 MB). It misses some and
 misreads a few, so review shows each reading beside a picture of the print, and offers
 both dates when `3 4 '94` could be March or April. Nothing is approved for you.
-A short numeric stamp whose year has to be inferred is offered for review, not
-used as date evidence until you choose it.
+When the apostrophe of `'01 8 3` isn't read, 2001 is only a guess: the date is offered,
+but isn't evidence until you choose it.
 
 `events` finds photos of the same scene, including second scans of one print. In
 review, "Similar" shows a photo's look-alikes with their dates; select those taken
@@ -247,20 +274,24 @@ it again on an older index. No map service is used. Places stay in the index unl
 Prints of the same size on scans that follow each other may be one batch of film. When
 the nearest dated ones before and after an undated print are within a year of each
 other, that period is offered, never suggested. This needs `link`, and scan files named
-in the order you scanned them; a gap in their numbers ends a batch. "Same-size prints" on a card shows its batch.
+in the order you scanned them; a gap in their numbers ends a batch. "Same-size prints" on
+a card shows its batch.
 
 If a camera's clock was wrong, date one of the first and one of the last photos it
 affected. When both are off by the same amount, "Camera clock corrections" offers the
 shifted date for that camera's photos in between, never for any before or after. This
 needs a serial number in the photos, since two cameras of one model have two clocks. Many
-compact cameras and phones write none, so nothing is offered for theirs. Photos
-you approved with "Select all" come back to be reviewed if a correction says their date
-is wrong. They keep it until you choose, but don't help to date others meanwhile.
-`export` and `write` leave those dates out and list the photos; one already in a sidecar
-stays there. The plan marks them, and `descan-rename` leaves those photos alone.
-Older approvals have unknown origin. If one includes the camera's date, it
-cannot establish that its clock was right and is held for review if a correction
-contradicts it. Older dates that were independently changed can still be used.
+compact cameras and phones write none, so nothing is offered for theirs.
+
+Photos you approved with "Select all" come back to be reviewed if a correction says their
+date is wrong. Until you choose:
+
+- they keep it, but it doesn't help to date others;
+- `export` and `write` leave it out and list the photos. One already in a sidecar stays;
+- the plan marks them, and `descan-rename` leaves them alone.
+
+The same goes for camera dates in an older index, which doesn't say how they were
+approved.
 
 In review, select photos (Shift for a run) and set a date or range (`1994`,
 `1994-08`, `1993/1996`), use the suggested date, mark it unknown, or place them
@@ -291,13 +322,12 @@ File names travel with the photos you share, so nothing containing the name of a
 in "Life events…" is suggested unless you open review with `--tag-people`. Names you
 haven't added there can't be recognised, in a folder name for example.
 
-Then `descan-rename ~/Photos --recursive --timeline <plan.json>` applies the plan
-to filenames (dry run first). Photos without a tag get the `--name` word. Approved dates
-win over metadata, `seqNNN` follows
-the placements, and ranges widen to what a name can hold (`1993/1996` becomes
-`199X-XX-XX`). Pass the plan on every run: it changes names, not metadata. Clearing
-a decision doesn't take its date out of a name; the run lists dates that have only
-the name behind them.
+Then `descan-rename ~/Photos --recursive --timeline <plan.json>` applies the plan to
+filenames (dry run first). Photos without a tag get the `--name` word. Approved dates
+win over metadata, `seqNNN` follows the placements, and ranges widen to what a name can
+hold (`1993/1996` becomes `199X-XX-XX`). Pass the plan on every run: it changes names,
+not metadata. Clearing a decision doesn't take its date out of a name; the run lists
+dates that have only the name behind them.
 
 `write` saves approved dates in `.xmp` sidecars, which most photo software reads. It
 only lists them until you add `--apply`. Existing sidecars keep everything else, such as
@@ -314,6 +344,7 @@ coordinates of a photo's life event if it has none of its own.
 - Everything a sidecar held before each write is kept in the index directory, so
   deleting that directory also ends the way back. `write --originals DIR` copies it all
   to an empty folder.
+- After renaming, run `scan` first, so that `write` knows the new names.
 - Just before each change it checks that the photo is still the file that was scanned, and
   the sidecar still that photo's and as it was read. If not, it leaves the sidecar alone,
   says why, and exits with an error.

@@ -45,8 +45,33 @@ over-split, which is just an extra file to discard.
 The 0.10 alone welded separate borderless prints up to 15 mm apart: the gap was under a
 tenth of the pair. So bare lid all the way between two boxes now keeps them apart. "Bare"
 is within 6 L of the lid; at 12, pale walls pass too. On invented scans prints stay apart
-from 3 mm (5 mm at 1° skew each way), and walls 6 L or more below the lid are rejoined as before. A
-band whiter than that leaves two crops. Not tried on real scans.
+from 3 mm (5 mm at 1° skew each way), and walls 6 L or more below the lid are rejoined as
+before. A band whiter than that leaves two crops. Not tried on real scans.
+
+## Blank scan
+
+Only tried on invented scans. Prints found, of 24 per case:
+
+| Fault | Without `--blank` | With |
+|---|---|---|
+| Tinted lid | 0 | 24 |
+| Strong uneven light | 8 | 24 |
+| Marks on the glass | 24, and 6 false ones | 24, none false |
+
+- `even_out` compares each pixel with the bed within two pixels of it. With the same pixel
+  only, the outline of a mark was left, and `fill_holes` made a photo of it.
+- The detection thresholds are the same with a blank. Lower ones may find paler prints,
+  but need real scans.
+- `find_leftovers` averages over 9 px, then flags 3 L or 4 chroma off the lid. It caught
+  flat prints 5 to 12 L off, which the detection misses, but not 3 to 4 L. Light that
+  drifts 4% across the bed after the blank gives false warnings; 2% didn't.
+
+## Crops worth a second look
+
+The limits in `check.py` are guesses from common print sizes: 6% for "the same size", 1.9
+times as long as wide for "narrow" (10 x 18 cm is 1.8). 13 x 18 is exactly twice 9 x 13,
+so a size is only suspect if its half is far more common. Prints laid against the edge are
+normal, so if over a quarter of the crops reach one, they are only counted.
 
 ## Dead code removed in the rewrite
 

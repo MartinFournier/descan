@@ -13,19 +13,24 @@ project follows [Semantic Versioning](https://semver.org/).
 - `descan-trim --blank FILE`: trims margins of a lid that isn't white.
 - `descan-split` lists the crops most worth a second look.
 - `descan-turn`: turn sideways crops, with suggestions from faces and printed dates.
+  Leaves photos with a sidecar or a timeline decision alone.
 - `descan-timeline build`: run every step, then open the review.
 - `descan-timeline scan`: read-only, resumable index of date evidence and
   thumbnails. Adds the `pillow-heif` dependency.
 - `descan-timeline report`: HTML contact sheets grouped by how far each date can
   be trusted.
 - `descan-timeline link`: find which scan each crop was cut from.
-- `descan-timeline stamps`: read dates printed on photos (OCR).
+- `descan-timeline stamps`: read dates printed on photos (OCR). If the year is a guess,
+  the date is only offered.
 - `descan-fetch-models`: download the models that are too large to ship.
 - `descan-timeline events`: find photos of the same scene and date them together.
 - `descan-timeline faces`: follow one person and narrow undated photos to a few years.
 - `descan-timeline review` and `export`: decide dates, ranges and placements in a
   local browser page and save them as a plan file.
-- `descan-timeline review`: suggests corrections for cameras with a wrong clock.
+- `descan-timeline review`: suggests corrections for cameras with a wrong clock. Dates
+  approved with "Select all", or in an index that doesn't say how, come back for review
+  if one contradicts them. Meanwhile `export` and `write` leave them out, and
+  `descan-rename` skips the photos.
 - `descan-timeline review` and `report`: offer dates found in file and folder names
   (`Noël 1994`, `été 89`).
 - `descan-timeline review`: life events, people and places, which narrow the dates of
@@ -73,11 +78,18 @@ project follows [Semantic Versioning](https://semver.org/).
   whose name differs only in case or accent encoding.
 - `descan-split` joined separate dark prints up to 15 mm apart into one crop.
 - `descan-split` lost the photos of one of two scans with the same name, such as
-  `box1/scan001.png` and `box2/scan001.png`. It now refuses to start.
+  `box1/scan001.png` and `box2/scan001.png`. It now refuses to start. It also refuses a
+  scan if the output folder has crops of another one of that name, or that it can't
+  recognise, even with `--overwrite`.
+- `descan-split` and `descan-crop` no longer write a crop under a name that already has a
+  sidecar.
 - `descan-crop --replace` deleted crops of other photos whose name began the same
   (`beach_party_p01.png` when splitting `beach.png`), or that came from another file of
   the same name. It now keeps every crop and numbers new ones after them. `--overwrite`
-  refuses files of the same name in several folders.
+  refuses files of the same name in several folders, and can't be used with `--replace`.
+- `descan-crop` exits with an error if an image failed.
+- `descan-trim` could lose a crop if saving it failed, on a full disk for example. Crops
+  are now saved to a new file first.
 - `descan-trim` overwrote a flagged crop in `to-split/` with another of the same name.
   The second now stays where it is.
 - `descan-trim` wrote PNG data into JPEG and other files, losing their metadata. It now
