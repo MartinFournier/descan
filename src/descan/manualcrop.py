@@ -92,13 +92,14 @@ def parse_arguments() -> argparse.Namespace:
         help="Rotate portrait crops to landscape when no face decides it.",
     )
     add_png_compression(parser)
-    parser.add_argument(
+    output_mode = parser.add_mutually_exclusive_group()
+    output_mode.add_argument(
         "--overwrite",
         action="store_true",
         help="Number crops from p01, replacing existing files, instead of "
         "appending after them.",
     )
-    parser.add_argument(
+    output_mode.add_argument(
         "--replace",
         action="store_true",
         help="Re-split mode: after drawing boxes for an image, delete the "
