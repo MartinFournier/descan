@@ -102,3 +102,20 @@ def test_a_crop_that_cannot_be_saved_stays_whole(tmp_path, trim, caplog, monkeyp
     assert "x_p01.png left as it was: [Errno" in caplog.text
     assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == {"x_p01.png": before}
     assert trim("y", tmp_path) == 0
+
+
+@pytest.mark.parametrize("lid", [(205, 232, 240), (212, 212, 212)])  # yellowed, gray
+def test_a_blank_scan_tells_the_colour_of_the_lid(tmp_path, trim, caplog, lid):
+    crop, blank = tmp_path / "crops/x_p01.png", tmp_path / "blank.png"
+    write_crop(crop)
+    image = cv2.imread(str(crop))
+    image[(image == 250).all(axis=2)] = lid
+    cv2.imwrite(str(crop), image)
+    cv2.imwrite(str(blank), np.full((600, 400, 3), lid, np.uint8))
+    assert trim("y", crop.parent) == 0
+    assert cv2.imread(str(crop)).shape[0] == 400  # not seen as margin
+    assert trim("y", crop.parent, "--blank", crop) == 2  # not an empty bed
+    assert trim("y", crop.parent, "--blank", blank) == 0
+    trimmed = cv2.imread(str(crop))
+    assert 200 <= trimmed.shape[0] < 215
+    assert (trimmed[20:-20, 20:-20] == 30).all()

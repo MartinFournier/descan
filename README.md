@@ -82,7 +82,8 @@ descan-trim ~/Out
 ```
 
 Shows only PNG crops it would change, original beside trim. **y** accept, **n**
-skip, **f** flag, **q** quit. Flagged files move to `to-split/` for the next
+skip, **f** flag, **q** quit. If your lid isn't white, add the `--blank` scan you made for
+`descan-split`. Flagged files move to `to-split/` for the next
 step, unless one of the same name is already there: re-split that one first.
 
 ## `descan-crop`
