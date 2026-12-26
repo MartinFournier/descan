@@ -67,6 +67,7 @@ project follows [Semantic Versioning](https://semver.org/).
   if exiftool is missing, and skips symbolic links.
 - `descan-rename` refuses to run twice at once on the same files, and finds sidecars
   whose name differs only in case or accent encoding.
+- `descan-split` joined separate dark prints up to 15 mm apart into one crop.
 - `descan-split` lost the photos of one of two scans with the same name, such as
   `box1/scan001.png` and `box2/scan001.png`. It now refuses to start.
 - `descan-crop --replace` deleted crops of other photos whose name began the same
