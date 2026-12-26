@@ -132,6 +132,16 @@ def test_accepted_corrections_are_not_proof():
     assert suggest(photos, {**SLOW, "2008-07-04": accepted}) == {}
 
 
+def test_review_only_stamp_does_not_veto_camera_clock_correction():
+    middle = "2008-05-10"
+    photos = shoot(*SLOW, middle)
+    photos[middle].stamp = "02 4 2"
+    photos[middle].stamp_dates = ["2002-04-02"]
+    assert suggest(photos, SLOW) == {middle: "2009-05-10"}
+    photos[middle].stamp = "'02 4 2"
+    assert suggest(photos, SLOW) == {}
+
+
 def test_other_cameras_scans_prints_and_future_dates_are_left_alone():
     photos = shoot(*SLOW, "2008-05-10", "2008-05-12", "2008-05-14")
     photos["2008-05-10"].device = "Nikon no. 1234"

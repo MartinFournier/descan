@@ -82,12 +82,31 @@ def _without_time(text: str) -> str:
     )
 
 
+def _marked_year(text: str) -> str | None:
+    marked = re.search(r"'\s*(\d{2})(?!\d)", text.replace("`", "'").replace("’", "'"))
+    return marked[1] if marked else None
+
+
+def _numeric_tokens(line: str) -> list[str]:
+    tokens = [_digits(t) for t in re.split(r"[^0-9A-Z]+", line) if t]
+    if len(tokens) == 3 and all(re.fullmatch(r"\d{1,2}|\d{4}", t) for t in tokens):
+        return tokens
+    return []
+
+
+def year_is_inferred(text: str) -> bool:
+    """Whether this uses the review-only unmarked, mixed-padding numeric rule."""
+    line = _without_time(text)
+    return _marked_year(text) is None and bool(
+        _padded_year(line, _numeric_tokens(line))
+    )
+
+
 def parse_stamp(text: str, today: date | None = None) -> list[str]:
     """Every date the whole line could mean, or [] when it isn't a date."""
     latest = today or date.today()
     line = _without_time(text)
-    marked = re.search(r"'\s*(\d{2})(?!\d)", text.replace("`", "'").replace("’", "'"))
-    marked_year = marked[1] if marked else None
+    marked_year = _marked_year(text)
 
     named = MONTH_NAME.search(line)
     if named:
@@ -98,11 +117,7 @@ def parse_stamp(text: str, today: date | None = None) -> list[str]:
         numbers = re.findall(r"\d+", before), re.findall(r"\d+", after)
         found = _with_month_name(*numbers, month, marked_year)
     else:
-        tokens = [t for t in re.split(r"[^0-9A-Z]+", line) if t]
-        tokens = [_digits(t) for t in tokens]
-        if len(tokens) != 3 or not all(
-            re.fullmatch(r"\d{1,2}|\d{4}", t) for t in tokens
-        ):
+        if not (tokens := _numeric_tokens(line)):
             return []
         found = _numeric(tokens, marked_year or _padded_year(line, tokens))
 
@@ -155,6 +170,8 @@ def _padded_year(line: str, tokens: list[str]) -> str | None:
     The year in ``01 8 3``, whose apostrophe was missed: the 8 isn't padded, so the
     01 isn't a day or month. Not with slashes, where 02/11/2 can be a cut-off date.
     """
+    if not tokens:
+        return None
     padded = [t for t in tokens if t[0] == "0"]
     if (
         len(padded) == 1

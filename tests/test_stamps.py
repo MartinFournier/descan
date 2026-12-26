@@ -207,3 +207,25 @@ def test_stamp_is_compared_with_every_date():
     result = judge(["1994-03-04", "1994-04-03"], image, sidecar)
     assert (result.group, result.suggested) == ("stamp", "1994-04-03")
     assert result.reasons[1:] == ["The image says 2009-05-01"]
+
+
+@pytest.mark.parametrize(
+    ("text", "candidate"), [("02 4 2", "2002-04-02"), ("01 8 3", "2001-08-03")]
+)
+def test_inferred_numeric_stamp_is_a_review_option_only(text, candidate):
+    dates = S.parse_stamp(text, TODAY)
+    assert dates == [candidate]
+    found = assess(Photo("x", [], stamp=text, stamp_dates=dates), TODAY)
+    assert (found.suggested, found.options, found.trusted, found.own) == (
+        None,
+        dates,
+        False,
+        [],
+    )
+
+
+def test_explicit_stamp_year_remains_evidence():
+    text = "'01 8 3"
+    dates = S.parse_stamp(text, TODAY)
+    found = assess(Photo("x", [], stamp=text, stamp_dates=dates), TODAY)
+    assert (found.suggested, found.trusted, found.own) == ("2001-08-03", True, dates)
