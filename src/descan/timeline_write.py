@@ -22,6 +22,7 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 from descan.dates import format_range, parse_date, parse_metadata_date
@@ -33,6 +34,7 @@ from descan.safe_rename import (
     main_sidecars,
     rename_new,
 )
+from descan.timeline_clock import hold_doubted
 from descan.timeline_evidence import Photo, load_photos
 from descan.timeline_index import Written, first_photos, written_values
 from descan.timeline_life import Point, load_lives, location, parse_point
@@ -185,13 +187,14 @@ def plan_changes(
     db: sqlite3.Connection, places: bool
 ) -> tuple[list[Change], Counter[str]]:
     """What to write, and how many files are left out for each reason."""
-    decisions = load_decisions(db)
+    photos = {photo.id: photo for photo in load_photos(db)}
+    decisions = hold_doubted(photos, load_decisions(db), date.today())
     points = _points(db) if places else {}
     written = written_values(db)
     stamps = dict(db.execute("SELECT path, stamp FROM file"))
     skipped: Counter[str] = Counter()
     wanted: list[tuple[Photo, Path, str | None, Point | None]] = []
-    for photo in load_photos(db):
+    for photo in photos.values():
         decision = decisions.get(photo.id, Decision())
         day = writable_date(decision.date) if decision.date else None
         place = None if location(photo) else _place_of(decision, points)
@@ -592,6 +595,7 @@ def withdraw(db: sqlite3.Connection, apply: bool) -> tuple[int, int]:
     Take out written dates that the decisions no longer give.
 
     Only from sidecars that are exactly as they were written; others are listed.
+    One that is only in doubt stays until someone chooses.
     """
     files = _Files(db)
     decisions, written = load_decisions(db), written_values(db)
