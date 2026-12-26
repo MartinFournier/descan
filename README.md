@@ -18,6 +18,11 @@ Run in order. The first step is automatic, the others are quick manual passes:
 5. **`descan-timeline`** (optional) finds dates and lets you choose them.
 6. **`descan-rename`** writes dated, ordered filenames.
 
+This example assumes flat scan and photo folders. Finish re-splitting flagged crops
+or move unresolved files out of the photo folder before dating: the timeline scans
+subfolders, including `to-split/`, but the rename shown here does not. For a finished
+collection in subfolders, add `--recursive` to the rename.
+
 ```bash
 descan-fetch-models                                   # once, to read and match photos
 descan-split ~/Scans ~/Photos --blank ~/Scans/blank.png
