@@ -40,6 +40,9 @@ descan-split ~/Scans ~/Out                     # write crops
 Each photo is written whole (not cropped or deskewed) as `<scan>_pNN.png`, with the
 scan's colour profile and DPI, then auto-oriented via face detection. Eyeball the `--debug` overlays before a real
 run; `descan-montage ~/Out/debug` tiles them into one grid to scan at a glance.
+The run ends with the crops most worth a look: those twice the size of others (two
+prints?), long and narrow ones, and those that reach the scan's edge. Correct crops can be
+listed, and wrong ones missed.
 Scans of the same name, in two folders for example, are refused: their crops would
 share names. If the output directory has crops of a different scan of that name from an
 earlier run, the new scan isn't split and the run ends with an error; `--overwrite`

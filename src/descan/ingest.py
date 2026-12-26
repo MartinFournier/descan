@@ -23,7 +23,7 @@ import logging
 import re
 import sys
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import cv2
@@ -31,6 +31,7 @@ import numpy as np
 from tqdm import tqdm
 
 from descan.blank import Blank, read_blank
+from descan.check import Crop, suspects
 from descan.cliargs import add_png_compression, add_recursive
 from descan.detect import (
     Detection,
@@ -191,6 +192,37 @@ class Result:
     detected: int
     written: int
     missed: bool = False  # something on the bed is in no crop
+    crops: tuple[Crop, ...] = ()  # in pixels
+    dpi: float | None = None
+
+
+def measure(name: str, detection: Detection, scan: tuple[int, ...]) -> Crop:
+    height, width = scan
+    (x0, y0), (x1, y1) = detection.points.min(axis=0), detection.points.max(axis=0)
+    near = 0.005 * min(height, width)
+    reached = {
+        "left": x0 < near,
+        "top": y0 < near,
+        "right": x1 > width - near,
+        "bottom": y1 > height - near,
+    }
+    edges = tuple(edge for edge, there in reached.items() if there)
+    return Crop(name, float(x1 - x0), float(y1 - y0), edges)
+
+
+def report_suspects(results: list[Result]) -> None:
+    # Pixels compare too, if every scan had the same resolution.
+    known = all(result.dpi for result in results if result.crops)
+    crops = [
+        replace(crop, width=crop.width / unit, height=crop.height / unit)
+        for result in results
+        for unit in [result.dpi if known and result.dpi else 1.0]
+        for crop in result.crops
+    ]
+    if found := suspects(crops):
+        logging.info("Worth a second look:")
+        for name, why in found:
+            logging.info("  %s: %s", name, why)
 
 
 def process_scan(
@@ -270,6 +302,7 @@ def process_scan(
         write_debug(input_path, output_directory, image, detections, leftovers, args)
 
     written = 0
+    kept: set[Path] = set()
 
     for destination, cropped in crops.items():
         if destination.exists() and not args.overwrite:
@@ -277,6 +310,7 @@ def process_scan(
                 "%s: output exists; skipping. Use --overwrite to replace it",
                 destination.name,
             )
+            kept.add(destination)
             continue
 
         rotation = 0
@@ -306,7 +340,12 @@ def process_scan(
 
         written += 1
 
-    return Result(len(detections), written, bool(leftovers))
+    sizes = tuple(
+        measure(path.name, detection, (height, width))
+        for path, detection in zip(crops, detections, strict=True)
+        if path not in kept
+    )
+    return Result(len(detections), written, bool(leftovers), sizes, look.dpi)
 
 
 def write_debug(
@@ -382,6 +421,7 @@ def main() -> int:
     photos_written = 0
     failures = 0
     missed: list[Path] = []
+    results: list[Result] = []
 
     for input_path in tqdm(input_files, unit="scan", disable=not sys.stderr.isatty()):
         try:
@@ -393,6 +433,7 @@ def main() -> int:
                 blank,
             )
             scans_processed += 1
+            results.append(result)
             photos_detected += result.detected
             photos_written += result.written
             if result.missed:
@@ -414,6 +455,7 @@ def main() -> int:
         failures,
     )
 
+    report_suspects(results)
     if missed:
         logging.warning(
             "Something on the bed is in no crop of %d scan(s). Look at them%s, and cut "
