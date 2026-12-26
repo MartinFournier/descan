@@ -1,4 +1,6 @@
+import cv2
 import numpy as np
+import pytest
 
 from descan import detect
 
@@ -54,3 +56,35 @@ def test_find_photo_detections_counts_two():
     assert len(detections) == 2
     # Left photo comes first in reading order.
     assert detections[0].centre_x < detections[1].centre_x
+
+
+def _count(image):
+    return len(
+        detect.find_photo_detections(
+            image, minimum_area_fraction=0.012, maximum_photos=8, processing_size=1200
+        )[0]
+    )
+
+
+def _photo(height, width, seed):
+    tiles = np.random.default_rng(seed).integers(20, 150, (12, 18, 3), np.uint8)
+    return cv2.resize(tiles, (width, height), interpolation=cv2.INTER_CUBIC)
+
+
+@pytest.mark.parametrize("sideways", [False, True])
+@pytest.mark.parametrize("gap", [16, 60])  # 4 and 15 mm
+def test_dark_prints_with_a_small_gap_stay_apart(sideways, gap):
+    image = np.full((1188, 864, 3), 244, np.uint8)
+    image[60:460, 60:660] = _photo(400, 600, 1)
+    image[460 + gap : 860 + gap, 80:680] = _photo(400, 600, 2)
+    if sideways:
+        image = cv2.rotate(image, cv2.ROTATE_90_CLOCKWISE)
+    assert _count(image) == 2
+
+
+def test_a_photo_crossed_by_a_pale_wall_stays_whole():
+    image = np.full((1188, 864, 3), 244, np.uint8)
+    photo = _photo(520, 720, 3)
+    photo[230:262] = 236  # nearly as white as the lid
+    image[160:680, 60:780] = photo
+    assert _count(image) == 1
