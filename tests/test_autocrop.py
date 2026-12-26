@@ -1,3 +1,5 @@
+import errno
+import os
 import sys
 
 import cv2
@@ -86,3 +88,17 @@ def test_trimming_keeps_the_colour_profile_and_resolution(tmp_path, trim):
     assert trim("y", tmp_path) == 0
     assert read_image(path).shape[0] < 400
     assert read_look(path) == before
+
+
+def test_a_crop_that_cannot_be_saved_stays_whole(tmp_path, trim, caplog, monkeypatch):
+    before = write_crop(tmp_path / "x_p01.png")
+
+    def full(_):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fsync", full)
+        assert trim("y", tmp_path) == 1
+    assert "x_p01.png left as it was: [Errno" in caplog.text
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == {"x_p01.png": before}
+    assert trim("y", tmp_path) == 0

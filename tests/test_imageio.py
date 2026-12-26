@@ -40,3 +40,15 @@ def test_details_change_neither_the_pixels_nor_the_photo_id(tmp_path):
     assert np.array_equal(cv2.imread(str(full)), NOISE)
     ids = read_photo_ids([plain, full])
     assert ids[plain] == ids[full]
+
+
+def test_replacing_a_file_keeps_its_link_and_permissions(tmp_path):
+    real, link = tmp_path / "real.png", tmp_path / "link.png"
+    real.write_bytes(b"old")
+    real.chmod(0o640)
+    link.symlink_to(real)
+    write_png(link, NOISE, 6)
+    assert link.is_symlink()
+    assert np.array_equal(read_image(real), NOISE)
+    assert real.stat().st_mode & 0o777 == 0o640
+    assert len(list(tmp_path.iterdir())) == 2

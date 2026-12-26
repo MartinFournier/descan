@@ -146,10 +146,10 @@ def panel(image: np.ndarray, height: int, label: str) -> np.ndarray:
 def review(
     queue: list[tuple[Path, tuple[int, int, int, int], np.ndarray]],
     args: argparse.Namespace,
-) -> tuple[int, list[Path]]:
+) -> tuple[int, int, list[Path]]:
     window = "autocrop review"
     cv2.namedWindow(window, cv2.WINDOW_AUTOSIZE)
-    accepted = 0
+    accepted = failed = 0
     flagged: list[Path] = []
     index = 0
 
@@ -169,9 +169,14 @@ def review(
         key = cv2.waitKey(0) & 0xFF
         if key in (ord("y"), 13, 32, 83, 84):  # y, enter, space, right/down arrow
             look = read_look(path)
-            write_png(path, trimmed.copy(), args.png_compression, look)
-            logging.info("trimmed %s -> %dx%d", path.name, x1 - x0, y1 - y0)
-            accepted += 1
+            try:
+                write_png(path, trimmed.copy(), args.png_compression, look)
+            except OSError as error:
+                logging.error("%s left as it was: %s", path, error)
+                failed += 1
+            else:
+                logging.info("trimmed %s -> %dx%d", path.name, x1 - x0, y1 - y0)
+                accepted += 1
             index += 1
         elif key in (ord("n"), 81, 82):  # n, left/up arrow
             logging.info("kept %s", path.name)
@@ -188,7 +193,7 @@ def review(
 
     cv2.destroyAllWindows()
     cv2.waitKey(1)
-    return accepted, flagged
+    return accepted, failed, flagged
 
 
 def main() -> int:
@@ -232,7 +237,7 @@ def main() -> int:
         return 0
 
     logging.info("%d crop(s) to review", len(queue))
-    accepted, flagged = review(queue, args)
+    accepted, failed, flagged = review(queue, args)
     logging.info("Applied %d trim(s)", accepted)
 
     if flagged:
@@ -263,7 +268,7 @@ def main() -> int:
             logging.error("Then run this again to flag the %d left in place.", left)
             return 1
 
-    return 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
