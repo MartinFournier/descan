@@ -984,7 +984,8 @@ def test_dates_a_clock_correction_contradicts_are_held_back(collection, caplog):
         ("2009-03-01", None),
         ("2009-07-04", None),
     ]
-    assert [set(e) for e in entries if "tag" in e] == [{"id", "file", "tag"}]
+    assert [set(e) for e in entries if "tag" in e] == [{"id", "file", "status", "tag"}]
+    assert [e["tag"] for e in entries if e.get("status") == "doubted"] == ["Trip"]
 
     collection.decide(b=dated("2009-05-10", basis="clock"))
     collection.run("write", "--apply")

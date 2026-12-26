@@ -67,7 +67,7 @@ from descan.safe_rename import (
     target_sidecar,
     unfinished,
 )
-from descan.timeline_plan import Decision, place, read_plan
+from descan.timeline_plan import DOUBTED, Decision, place, read_plan
 
 LISTED = 20  # photos of a plan that aren't in the folder
 
@@ -314,6 +314,20 @@ def rename(folder: Path, args: argparse.Namespace) -> int:
             logging.error("Can't match photos to the plan: %s", error)
             return 2
 
+    # The camera's date would be used instead, and that is the one in doubt.
+    held = {
+        image
+        for image in images
+        if plan.get(ids.get(image, ""), Decision()).status == DOUBTED
+    }
+    images = [image for image in images if image not in held]
+    for image in sorted(held):
+        logging.warning(
+            "skip %s (its date is in doubt: choose in `descan-timeline review`, then "
+            "export again)",
+            image.name,
+        )
+
     fallback = args.fallback_date or PLACEHOLDER_DATE
 
     # A reviewer's decision wins; then metadata; then a date this script wrote
@@ -372,7 +386,8 @@ def rename(folder: Path, args: argparse.Namespace) -> int:
             (image, new_image),
             *((old, target_sidecar(old, image, new_image)) for old in sidecars[image]),
         ]
-    planned, skipped = plan_moves(groups, found.loose)
+    kept = [sidecar for image in held for sidecar in sidecars[image]]
+    planned, skipped = plan_moves(groups, [*found.loose, *kept])
     for image, blocker in skipped.items():
         logging.warning("skip %s (%s is in the way)", image.name, blocker.name)
 
@@ -386,17 +401,19 @@ def rename(folder: Path, args: argparse.Namespace) -> int:
             len(plan.keys() & set(ids.values())),
             len(plan),
         )
-        absent = [photo for photo in plan if photo not in anchors]
+        here = set(ids.values())
+        absent = [photo for photo in plan if photo not in here]
         for photo in absent[:LISTED]:
             logging.info("  not here: %s", plan_names.get(photo, photo))
         if len(absent) > LISTED:
             logging.info("  and %d more", len(absent) - LISTED)
         for image, photo in ids.items():
             after = plan[photo].after if photo in plan else None
-            if after and after not in anchors:
+            if after and after not in anchors and image not in held:
                 logging.warning(
-                    "%s can't be placed: the photo it follows isn't here (%s)",
+                    "%s can't be placed: the photo it follows %s (%s)",
                     image.name,
+                    "is skipped" if after in here else "isn't here",
                     plan_names.get(after, after),
                 )
 
