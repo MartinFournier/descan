@@ -86,14 +86,22 @@ def _runs(days: list[_Day]) -> Iterator[tuple[Shift, list[_Day]]]:
         yield max(agreed), run
 
 
+def _unverified_approval(decision: Decision, recorded: date) -> bool:
+    """Legacy dates matching the clock may have been approved with Select all."""
+    return decision.bulk is True or (
+        decision.bulk is None and _fits(recorded, [decision.date or ""])
+    )
+
+
 def clock_corrections(
     photos: Mapping[str, Photo], decisions: Mapping[str, Decision], today: date
 ) -> dict[str, Assessment]:
     """
     Corrected dates for undecided photos, from approved ones by the same camera.
 
-    Also for photos approved in bulk, if their date then looks wrong. Nobody looked at
-    those, so their dates say nothing about the clock either.
+    Also for photos approved in bulk, and legacy approvals agreeing with the camera.
+    Their dates cannot establish that the clock was right. Older independently
+    corrected dates can still serve as evidence.
 
     That is one camera, by its serial number: another of the same model has its own
     clock, so photos that don't say which one took them are left out.
@@ -115,7 +123,11 @@ def clock_corrections(
             for _, photo_id in group:
                 decision = decisions.get(photo_id, Decision())
                 span = parse_date(decision.date) if decision.date else None
-                if not span or decision.basis or decision.bulk:
+                if (
+                    not span
+                    or decision.basis
+                    or _unverified_approval(decision, recorded)
+                ):
                     continue
                 if span.earliest == span.latest:
                     day.exact.append(span.earliest)
@@ -135,7 +147,7 @@ def clock_corrections(
                 if not run[0].recorded <= recorded <= run[-1].recorded:
                     continue
                 decision = decisions.get(photo_id, Decision())
-                if decision.decided and not decision.bulk:
+                if decision.decided and not _unverified_approval(decision, recorded):
                     continue
                 fixed = _apply(recorded, shift)
                 photo = photos[photo_id]
@@ -152,7 +164,11 @@ def clock_corrections(
                 if decision.decided:
                     if _fits(fixed, [decision.date or ""]):
                         continue
-                    reasons.append("You approved its date together with others")
+                    reasons.append(
+                        "Older approval may not have been checked individually"
+                        if decision.bulk is None
+                        else "You approved its date together with others"
+                    )
                 results[photo_id] = Assessment("clock", fixed.isoformat(), reasons)
     return results
 
@@ -165,11 +181,18 @@ def hold_doubted(
     for key, found in clock_corrections(photos, decisions, today).items():
         if key not in kept or not kept[key].decided:
             continue
+        previous = kept[key]
+        origin = (
+            "older approval with unknown provenance"
+            if previous.bulk is None
+            else 'approved with "Select all"'
+        )
         logging.warning(
-            '%s: left out %s, approved with "Select all": the camera\'s clock looks '
-            "wrong, and it may be %s. Choose in `review`.",
+            "%s: left out %s, %s: the camera's clock looks wrong, and it may be %s. "
+            "Choose in `review`.",
             photos[key].paths[0],
-            kept[key].date,
+            previous.date,
+            origin,
             found.suggested,
         )
         kept[key] = replace(

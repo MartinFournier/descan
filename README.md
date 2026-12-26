@@ -257,6 +257,9 @@ you approved with "Select all" come back to be reviewed if a correction says the
 is wrong. They keep it until you choose, but don't help to date others meanwhile.
 `export` and `write` leave those dates out and list the photos; one already in a sidecar
 stays there. The plan marks them, and `descan-rename` leaves those photos alone.
+Older approvals have unknown origin. If one includes the camera's date, it
+cannot establish that its clock was right and is held for review if a correction
+contradicts it. Older dates that were independently changed can still be used.
 
 In review, select photos (Shift for a run) and set a date or range (`1994`,
 `1994-08`, `1993/1996`), use the suggested date, mark it unknown, or place them

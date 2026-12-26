@@ -1,4 +1,5 @@
 import shutil
+import sqlite3
 import subprocess
 from dataclasses import replace
 from datetime import date
@@ -10,8 +11,8 @@ import pytest
 
 from descan.timeline_clock import clock_corrections
 from descan.timeline_evidence import Evidence, Photo, load_photos, recorded_date
-from descan.timeline_index import open_index
-from descan.timeline_plan import Decision, load_decisions
+from descan.timeline_index import INDEX_NAME, UPGRADES, open_index
+from descan.timeline_plan import Decision, load_decisions, save_decisions
 from descan.timeline_review import Review, ReviewError
 from descan.timeline_scan import Observation, PhotoFile, device_of, scan, store
 
@@ -350,3 +351,29 @@ def test_photos_approved_in_bulk_that_fit_the_correction_stay_approved():
     for text, found in (("2009", False), ("2009-05-10", False), ("2008", True)):
         approved = {**SLOW, "2008-05-10": Decision("dated", text, bulk=True)}
         assert bool(suggest(photos, approved)) == found
+
+
+@pytest.mark.parametrize("version", [13, 14])
+def test_migration_can_reopen_old_camera_approval(tmp_path, version):
+    middle = "2008-05-10"
+    dates = {**SLOW, middle: middle}
+    with sqlite3.connect(tmp_path / INDEX_NAME) as db:
+        for step in range(version):
+            db.executescript(UPGRADES[step])
+        db.execute(f"PRAGMA user_version = {version}")
+        db.executemany(
+            "INSERT INTO decision (photo_id, status, date) VALUES (?, 'dated', ?)",
+            dates.items(),
+        )
+
+    db = open_index(tmp_path)
+    old = load_decisions(db)
+    assert all(decision.bulk is None for decision in old.values())
+    photos = shoot(*dates)
+    assert suggest(photos, old) == {middle: "2009-05-10"}
+    save_decisions(db, {middle: replace(old[middle], tag="Still unknown")})
+    assert load_decisions(db)[middle].bulk is None
+    save_decisions(db, {middle: Decision("dated", middle)})
+    assert load_decisions(db)[middle].bulk is False
+    assert not suggest(photos, load_decisions(db))
+    db.close()
