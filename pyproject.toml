@@ -57,3 +57,6 @@ select = [
     "C4",   # flake8-comprehensions
     "SIM",  # flake8-simplify
 ]
+
+[tool.uv]
+exclude-newer = "7 days"
