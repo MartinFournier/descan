@@ -104,7 +104,7 @@ def parse_stamp(text: str, today: date | None = None) -> list[str]:
             re.fullmatch(r"\d{1,2}|\d{4}", t) for t in tokens
         ):
             return []
-        found = _numeric(tokens, marked_year)
+        found = _numeric(tokens, marked_year or _padded_year(line, tokens))
 
     results = []
     for year, month, day in found:
@@ -148,6 +148,23 @@ def _with_month_name(
     ):
         found.append((year, month, int(second)))
     return found
+
+
+def _padded_year(line: str, tokens: list[str]) -> str | None:
+    """
+    The year in ``01 8 3``, whose apostrophe was missed: the 8 isn't padded, so the
+    01 isn't a day or month. Not with slashes, where 02/11/2 can be a cut-off date.
+    """
+    padded = [t for t in tokens if t[0] == "0"]
+    if (
+        len(padded) == 1
+        and len(padded[0]) == 2
+        and padded[0] != tokens[1]
+        and any(len(t) == 1 for t in tokens)
+        and not re.search(r"[^0-9A-Z\s]", line)
+    ):
+        return padded[0]
+    return None
 
 
 def _numeric(

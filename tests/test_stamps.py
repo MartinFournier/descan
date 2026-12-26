@@ -26,6 +26,13 @@ TODAY = date(2026, 12, 1)
         ("28 8 '06", ["2006-08-28"]),
         ("3 4 '04", ["2004-03-04", "2004-04-03"]),
         ("'01 1 1", ["2001-01-01"]),
+        # The apostrophe is easily missed.
+        ("01 8 3", ["2001-08-03"]),
+        ("03 5 10", ["2003-05-10"]),
+        ("01 12 3", ["2001-12-03"]),
+        ("28 8 06", ["2006-08-28"]),
+        ("3 4 04", ["2004-03-04", "2004-04-03"]),
+        ("04 03 05", ["2004-03-05", "2005-04-03", "2005-03-04"]),
         ("'06 08 03", ["2006-08-03"]),
         ("3 4 '94", ["1994-03-04", "1994-04-03"]),
         ("28/08/1994 16:49", ["1994-08-28"]),
@@ -59,7 +66,8 @@ def test_parse_stamp(text, dates):
         "'06 08 3",
         "28/08/2031",
     ]
-    + ["6 5 43", "MARCO 94", "12:30"],
+    + ["6 5 43", "MARCO 94", "12:30"]
+    + ["02/11/2", "02 04 2", "01 8 03", "0 8 08", "04 7 94"],
 )
 def test_parse_stamp_rejects(text):
     assert S.parse_stamp(text, TODAY) == []
@@ -88,6 +96,13 @@ def test_find_stamp_upright_and_on_its_side(networks):
         assert stamp is not None
         assert stamp.dates == ("1994-08-28",)
     assert S.find_stamp(printed("")) is None
+
+
+@pytest.mark.parametrize("text", ["'01 8 3", "'03 5 10", "'06 11 24", "'94 8 28"])
+def test_find_stamp_with_a_short_year(networks, text):
+    stamp = S.find_stamp(printed(text))
+    assert stamp is not None
+    assert S.parse_stamp(text)[0] in stamp.dates
 
 
 def read_as(monkeypatch, box, *texts):
