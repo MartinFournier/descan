@@ -20,10 +20,13 @@ from __future__ import annotations
 
 import argparse
 import logging
+import re
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 import cv2
+import numpy as np
 from tqdm import tqdm
 
 from descan.cliargs import add_png_compression, add_recursive
@@ -148,6 +151,27 @@ def parse_arguments() -> argparse.Namespace:
     return args
 
 
+def cut_from(
+    scan: np.ndarray, crops: list[Path], fresh: Mapping[Path, np.ndarray]
+) -> bool:
+    """
+    Whether any of the crops came from this scan, turned or trimmed since or not.
+
+    ``fresh`` is what would be written now. True too if they are too plain to tell.
+    """
+    for path, cropped in fresh.items():
+        if path in crops:
+            old = read_image(path)
+            if any(
+                np.array_equal(rotate_right_angle(old, n), cropped) for n in range(4)
+            ):
+                return True
+    from descan.timeline_link import StripTable, crop_strips
+
+    strips = [s for path in crops for s in crop_strips(path.name, path) or []]
+    return not strips or bool(StripTable(strips).search(scan))
+
+
 def process_scan(
     input_path: Path,
     output_directory: Path,
@@ -182,6 +206,22 @@ def process_scan(
         "" if len(detections) == 1 else "s",
     )
 
+    margin_pixels = args.margin * min(width, height)
+    crops = {
+        output_path_for(output_directory, input_path, index): crop_bounding_box(
+            image, detection.points, margin_pixels
+        )
+        for index, detection in enumerate(detections, start=1)
+    }
+    ours = re.compile(re.escape(input_path.stem) + r"_p\d+\.png")
+    earlier = [p for p in output_directory.iterdir() if ours.fullmatch(p.name)]
+    if earlier and not args.overwrite and not cut_from(image, earlier, crops):
+        raise ValueError(
+            f"not split, as {output_directory} has crops of another scan of that name. "
+            f"Rename {input_path}, or split it into its own output directory. If it is "
+            "the same scan and you edited the crops, there is nothing to do"
+        )
+
     if args.debug:
         debug_directory = output_directory / "debug"
         debug_directory.mkdir(parents=True, exist_ok=True)
@@ -190,20 +230,15 @@ def process_scan(
         debug_path = debug_directory / f"{input_path.stem}_detections.png"
         write_png(debug_path, debug_image, args.png_compression)
 
-    margin_pixels = args.margin * min(width, height)
     written = 0
 
-    for index, detection in enumerate(detections, start=1):
-        destination = output_path_for(output_directory, input_path, index)
-
+    for destination, cropped in crops.items():
         if destination.exists() and not args.overwrite:
             logging.warning(
                 "%s: output exists; skipping. Use --overwrite to replace it",
                 destination.name,
             )
             continue
-
-        cropped = crop_bounding_box(image, detection.points, margin_pixels)
 
         rotation = 0
         face_count = 0

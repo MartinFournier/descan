@@ -41,7 +41,9 @@ Each photo is written whole (not cropped or deskewed) as `<scan>_pNN.png`, with 
 scan's colour profile and DPI, then auto-oriented via face detection. Eyeball the `--debug` overlays before a real
 run; `descan-montage ~/Out/debug` tiles them into one grid to scan at a glance.
 Scans of the same name, in two folders for example, are refused: their crops would
-share names.
+share names. If the output directory has crops of a different scan of that name from an
+earlier run, the new scan isn't split and the run ends with an error; `--overwrite`
+replaces them without asking.
 
 | Flag | Purpose |
 |------|---------|

@@ -58,3 +58,49 @@ def test_crops_keep_the_colour_profile_and_resolution(tmp_path, monkeypatch, kin
     assert look.dpi == pytest.approx(600, abs=0.01)
     plain = read_look(out / "plain_p01.png")
     assert (plain.profile, plain.dpi) == (None, None)
+
+
+def write_prints(path, *seeds):
+    """White lid with two textured prints."""
+    image = np.full((400, 600, 3), 245, np.uint8)
+    for left, seed in zip((40, 360), seeds, strict=True):
+        noise = np.random.default_rng(seed).integers(20, 120, (28, 20, 3), np.uint8)
+        image[60:340, left : left + 200] = cv2.resize(noise, (200, 280))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(path), image)
+
+
+def test_another_scan_of_that_name_is_an_error(tmp_path, monkeypatch, caplog):
+    out = tmp_path / "out"
+    write_prints(tmp_path / "box1/scan001.png", 1, 2)
+    write_prints(tmp_path / "box2/scan001.png", 3, 4)
+    write_prints(tmp_path / "box2/scan002.png", 5, 6)
+    assert split(monkeypatch, tmp_path / "box1", out) == 0
+    before = {path.name: path.read_bytes() for path in out.iterdir()}
+    (out / "scan001_p01.png").unlink()  # the free number isn't taken either
+    del before["scan001_p01.png"]
+    assert split(monkeypatch, tmp_path / "box2", out, "--dry-run") == 1
+    assert split(monkeypatch, tmp_path / "box2", out, "--debug") == 1
+    assert f"Rename {tmp_path / 'box2/scan001.png'}" in caplog.text
+    after = {path.name: path.read_bytes() for path in out.glob("*.png")}
+    assert after.keys() - before.keys() == {"scan002_p01.png", "scan002_p02.png"}
+    assert before.items() <= after.items()
+    assert not (out / "debug/scan001_detections.png").exists()
+    assert split(monkeypatch, tmp_path / "box2", out, "--overwrite") == 0
+
+
+def test_a_scan_can_be_split_again_after_its_crops_changed(tmp_path, monkeypatch):
+    scans, out = tmp_path / "scans", tmp_path / "out"
+    write_prints(scans / "scan001.png", 1, 2)
+    assert split(monkeypatch, scans, out) == 0
+    assert split(monkeypatch, scans, out) == 0
+    first, second = sorted(out.iterdir())
+    second.unlink()
+    turned = cv2.rotate(cv2.imread(str(first)), cv2.ROTATE_90_CLOCKWISE)
+    cv2.imwrite(str(first), turned)
+    assert split(monkeypatch, scans, out) == 0
+    assert second.exists()
+    second.unlink()
+    cv2.imwrite(str(first), turned[10:-15, 20:-5])  # and trimmed
+    assert split(monkeypatch, scans, out) == 0
+    assert second.exists()
