@@ -72,7 +72,7 @@ def test_the_command_for_flagged_crops_can_be_pasted(tmp_path, trim, caplog):
     write_crop(folder / "x_p01.png")
     caplog.set_level("INFO")
     assert trim("f", folder) == 0
-    command = caplog.text.split("Re-split them with:\n")[1].splitlines()[0]
+    command = caplog.text.split("(POSIX shell syntax):\n")[1].splitlines()[0]
     assert shlex.split(command) == [
         "descan-crop",
         str(folder / "to-split"),
