@@ -87,7 +87,11 @@ def test_another_scan_of_that_name_is_an_error(tmp_path, monkeypatch, caplog):
     assert after.keys() - before.keys() == {"scan002_p01.png", "scan002_p02.png"}
     assert before.items() <= after.items()
     assert not (out / "debug/scan001_detections.png").exists()
-    assert split(monkeypatch, tmp_path / "box2", out, "--overwrite") == 0
+    assert split(monkeypatch, tmp_path / "box2", out, "--overwrite") == 1
+    assert before.items() <= {p.name: p.read_bytes() for p in out.glob("*.png")}.items()
+    # Its own crops can be replaced.
+    assert split(monkeypatch, tmp_path / "box1", out, "--overwrite") == 0
+    assert (out / "scan001_p01.png").exists()
 
 
 def test_a_scan_can_be_split_again_after_its_crops_changed(tmp_path, monkeypatch):
