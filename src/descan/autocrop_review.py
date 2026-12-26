@@ -33,6 +33,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from descan.blank import read_blank
 from descan.cliargs import add_png_compression, add_recursive
 from descan.imageio import (
     SUPPORTED_EXTENSIONS,
@@ -42,6 +43,10 @@ from descan.imageio import (
     write_png,
 )
 from descan.safe_rename import RenameError, rename_new
+
+LID_LIGHTNESS = 225.0  # what a white lid is always above
+BELOW_LID = 18.0  # the same, from the measured lightness of the lid
+NEUTRAL = (128.0, 128.0)  # a and b in OpenCV's Lab
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -53,9 +58,17 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument(
         "--lid-lightness",
         type=float,
-        default=225.0,
+        default=None,
         metavar="L",
-        help="A pixel counts as lid above this Lab lightness. Default: 225.",
+        help="A pixel counts as lid above this Lab lightness. Default: 225, or a "
+        "little below the lid of the --blank scan.",
+    )
+    parser.add_argument(
+        "--blank",
+        type=Path,
+        default=None,
+        metavar="FILE",
+        help="Scan of the empty bed, for the colour of a lid that isn't white.",
     )
     parser.add_argument(
         "--edge-fraction",
@@ -89,13 +102,14 @@ def trim_box(
     lid_lightness: float,
     edge_fraction: float,
     margin_fraction: float,
+    lid_colour: tuple[float, float] = NEUTRAL,
 ) -> tuple[int, int, int, int]:
     """Return the content box after peeling flat white lid margins off each edge."""
     height, width = image.shape[:2]
     lab = cv2.cvtColor(image, cv2.COLOR_BGR2LAB)
     lightness = lab[:, :, 0].astype(np.float32)
-    chroma = np.abs(lab[:, :, 1].astype(np.float32) - 128.0) + np.abs(
-        lab[:, :, 2].astype(np.float32) - 128.0
+    chroma = np.abs(lab[:, :, 1].astype(np.float32) - lid_colour[0]) + np.abs(
+        lab[:, :, 2].astype(np.float32) - lid_colour[1]
     )
     lid = (lightness > lid_lightness) & (chroma < 8.0)
 
@@ -218,6 +232,18 @@ def main() -> int:
         if not files:
             return 2
 
+    lid_lightness, lid_colour = LID_LIGHTNESS, NEUTRAL
+    if args.blank:
+        try:
+            blank = read_blank(args.blank.expanduser(), 1200)
+        except (OSError, ValueError) as error:
+            logging.error("Can't use %s as the blank scan: %s", args.blank, error)
+            return 2
+        lightness, *colour = blank.lid
+        lid_lightness, lid_colour = lightness - BELOW_LID, (colour[0], colour[1])
+    if args.lid_lightness is not None:
+        lid_lightness = args.lid_lightness
+
     queue = []
     for path in files:
         try:
@@ -226,7 +252,9 @@ def main() -> int:
             logging.error("%s: %s", path.name, error)
             continue
         height, width = image.shape[:2]
-        box = trim_box(image, args.lid_lightness, args.edge_fraction, args.margin)
+        box = trim_box(
+            image, lid_lightness, args.edge_fraction, args.margin, lid_colour
+        )
         x0, y0, x1, y1 = box
         # Only queue crops the trim would meaningfully shrink.
         if (x1 - x0) * (y1 - y0) < 0.97 * width * height:
