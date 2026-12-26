@@ -22,7 +22,6 @@ import argparse
 import logging
 import re
 import sys
-from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -42,10 +41,12 @@ from descan.detect import (
 )
 from descan.imageio import (
     find_input_files,
+    folded_name,
     output_path_for,
     read_image,
     read_look,
     same_output,
+    sidecar_claims,
     write_png,
 )
 from descan.orient import (
@@ -166,25 +167,15 @@ def parse_arguments() -> argparse.Namespace:
     return args
 
 
-def cut_from(
-    scan: np.ndarray, crops: list[Path], fresh: Mapping[Path, np.ndarray]
-) -> bool:
-    """
-    Whether any of the crops came from this scan, turned or trimmed since or not.
-
-    ``fresh`` is what would be written now. True too if they are too plain to tell.
-    """
-    for path, cropped in fresh.items():
-        if path in crops:
-            old = read_image(path)
-            if any(
-                np.array_equal(rotate_right_angle(old, n), cropped) for n in range(4)
-            ):
-                return True
+def cut_from(original: np.ndarray, path: Path) -> bool:
+    """Require exact pixels, possibly rotated or trimmed, for one old crop."""
     from descan.timeline_link import StripTable, crop_strips
 
-    strips = [s for path in crops for s in crop_strips(path.name, path) or []]
-    return not strips or bool(StripTable(strips).search(scan))
+    old = read_image(path)
+    if any(np.array_equal(rotate_right_angle(old, n), original) for n in range(4)):
+        return True
+    strips = crop_strips(path.name, path)
+    return bool(strips and StripTable(strips).search(original))
 
 
 @dataclass(frozen=True)
@@ -289,14 +280,28 @@ def process_scan(
         )
         for index, detection in enumerate(detections, start=1)
     }
-    ours = re.compile(re.escape(input_path.stem) + r"_p\d+\.png")
-    earlier = [p for p in output_directory.iterdir() if ours.fullmatch(p.name)]
-    if earlier and not cut_from(image, earlier, crops):
-        raise ValueError(
-            f"not split, as {output_directory} has crops of another scan of that name. "
-            f"Rename {input_path}, or split it into its own output directory. If you "
-            "edited those crops or scanned the prints again, delete the old crops first"
-        )
+    ours = re.compile(re.escape(folded_name(input_path.stem)) + r"_p\d+\.png")
+    existing = list(output_directory.iterdir())
+    names = {folded_name(path.name) for path in existing}
+    earlier = [p for p in existing if ours.fullmatch(folded_name(p.name))]
+    by_name = {folded_name(p.name): p for p in crops}
+    for path in earlier:
+        target = by_name.get(folded_name(path.name))
+        if (
+            path.is_symlink()
+            or (target is not None and target != path)
+            or not cut_from(crops[target] if target is not None else image, path)
+        ):
+            raise ValueError(
+                f"not split, as {output_directory} has crops of another scan of that "
+                f"name or the source of {path.name} cannot be verified. "
+                f"Rename {input_path}, or split it into its own output directory."
+            )
+    for destination in crops:
+        if (args.overwrite or not destination.exists()) and sidecar_claims(
+            destination, names
+        ):
+            raise ValueError(f"crop output is claimed by a sidecar: {destination}")
 
     if args.debug:
         write_debug(input_path, output_directory, image, detections, leftovers, args)
@@ -336,7 +341,13 @@ def process_scan(
         )
 
         if not args.dry_run:
-            write_png(destination, cropped, args.png_compression, look)
+            write_png(
+                destination,
+                cropped,
+                args.png_compression,
+                look,
+                overwrite=args.overwrite,
+            )
 
         written += 1
 

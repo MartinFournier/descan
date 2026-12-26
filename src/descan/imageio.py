@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import secrets
 import shutil
 import struct
@@ -17,6 +18,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 from PIL import Image
+
+from descan.safe_rename import RenameError, rename_new
 
 SUPPORTED_EXTENSIONS = {
     ".png",
@@ -105,12 +108,17 @@ def _chunk(kind: bytes, data: bytes) -> bytes:
 
 
 def write_png(
-    path: Path, image: np.ndarray, compression: int, look: Look | None = None
+    path: Path,
+    image: np.ndarray,
+    compression: int,
+    look: Look | None = None,
+    *,
+    overwrite: bool = True,
 ) -> None:
     """
     Write an image as PNG, supporting non-ASCII paths.
 
-    A file already there is replaced in one step, so it is never left half written.
+    Replace a file in one step, or install it only if the name is still free.
     """
     success, encoded = cv2.imencode(
         ".png",
@@ -129,16 +137,24 @@ def write_png(
         extra += _chunk(b"pHYs", struct.pack(">IIB", per_metre, per_metre, 1))
     data = encoded.tobytes()
     header = 33  # signature and IHDR, which these must follow
-    path = path.resolve()  # write to the file behind a link, not over the link
+    if overwrite:
+        path = path.resolve()  # in-place edits still follow a link
     temporary = path.with_name(f".descan_{secrets.token_hex(4)}.tmp")
+    file = temporary.open("xb")
     try:
-        with temporary.open("xb") as file:
+        with file:
             file.write(data[:header] + extra + data[header:])
             file.flush()
             os.fsync(file.fileno())
-        with suppress(OSError):  # a new file, or a drive without permissions
-            shutil.copymode(path, temporary)
-        temporary.replace(path)
+        if overwrite:
+            with suppress(OSError):  # a new file, or a drive without permissions
+                shutil.copymode(path, temporary)
+            temporary.replace(path)
+        else:
+            try:
+                rename_new(temporary, path)
+            except RenameError:
+                os.link(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -177,11 +193,30 @@ def output_path_for(
     return output_directory / f"{input_path.stem}_p{index:02d}.png"
 
 
+def folded_name(name: str) -> str:
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def file_identity(path: Path) -> tuple[int, int]:
+    info = path.stat()
+    return info.st_dev, info.st_ino
+
+
+def sidecar_claims(path: Path, output_names: Collection[str]) -> bool:
+    """Does the output name have an XMP, including Darktable edit copies?"""
+    stem, ext = folded_name(path.stem), folded_name(path.suffix)
+    own = {stem + ".xmp", stem + ext + ".xmp"}
+    duplicate = re.compile(re.escape(stem) + r"_\d+" + re.escape(ext) + r"\.xmp")
+    return not own.isdisjoint(output_names) or any(
+        duplicate.fullmatch(name) for name in output_names if name.endswith(".xmp")
+    )
+
+
 def same_output(scans: Iterable[Path]) -> list[list[Path]]:
     """Groups of scans whose crops would get the same names, on any filesystem."""
     groups: dict[str, list[Path]] = defaultdict(list)
     for scan in scans:
-        groups[unicodedata.normalize("NFC", scan.stem).casefold()].append(scan)
+        groups[folded_name(scan.stem)].append(scan)
     return [group for group in groups.values() if len(group) > 1]
 
 

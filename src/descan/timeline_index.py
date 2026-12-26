@@ -247,16 +247,23 @@ def orphaned_indexes() -> list[Path]:
     return folders
 
 
-def decided_files() -> set[Path]:
-    """Photos with a decision in any collection, where they were last scanned."""
-    found: set[Path] = set()
-    for path in data_directory().glob(f"*/{INDEX_NAME}"):
-        with (
-            suppress(sqlite3.Error),  # not ours, or damaged
-            closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as db,
-        ):
+def decided_files(index: Path | None = None) -> set[Path]:
+    """Photos with a decision in any default index, plus a selected custom one."""
+
+    def read(path: Path) -> set[Path]:
+        with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as db:
             rows = db.execute("SELECT path FROM file JOIN decision USING (photo_id)")
-            found.update(Path(row[0]) for row in rows)
+            return {Path(row[0]).resolve() for row in rows}
+
+    found: set[Path] = set()
+    if index is not None:
+        selected = index.expanduser().resolve()
+        if selected.is_dir():
+            selected /= INDEX_NAME
+        found.update(read(selected))  # a requested index must not fail open
+    for path in data_directory().glob(f"*/{INDEX_NAME}"):
+        with suppress(sqlite3.Error):
+            found.update(read(path))
     return found
 
 

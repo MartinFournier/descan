@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import sqlite3
 import sys
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -34,10 +35,17 @@ import cv2
 import numpy as np
 
 from descan.cliargs import add_png_compression, add_recursive
-from descan.imageio import find_input_files, read_image, read_look, write_png
+from descan.imageio import (
+    find_input_files,
+    folded_name,
+    read_image,
+    read_look,
+    sidecar_claims,
+    write_png,
+)
 from descan.models import ModelMissing, require
 from descan.orient import auto_orient_photo, load_face_detector, rotate_right_angle
-from descan.safe_rename import main_sidecars
+from descan.safe_rename import find_sidecars
 from descan.stamps import find_stamp
 from descan.timeline_index import decided_files
 
@@ -62,6 +70,11 @@ def parse_arguments() -> argparse.Namespace:
     )
     parser.add_argument("input_path", type=Path, help="PNG crop or directory.")
     add_recursive(parser)
+    parser.add_argument(
+        "--index",
+        type=Path,
+        help="Also protect decisions in this custom timeline index.",
+    )
     parser.add_argument(
         "--start", metavar="FILE", help="Begin at this file, as named when you quit."
     )
@@ -146,6 +159,7 @@ class Pages:
 
     def __init__(self, files: list[Path], args: argparse.Namespace, stamps: bool):
         self.files, self.size = files, args.display_size
+        self.index = args.index
         self.faces, self.stamps = not args.no_suggest, stamps
         self.seen: set[Path] = set()  # saved as you wanted: suggest nothing again
         self.waiting: dict[int, list[Future[Tile]]] = {}
@@ -185,11 +199,23 @@ class Pages:
         self.pool.shutdown(cancel_futures=True)
 
 
-def save(tiles: list[Tile], compression: int) -> tuple[int, int]:
+def save(
+    tiles: list[Tile], compression: int, index: Path | None = None
+) -> tuple[int, int]:
     """Turn the files; returns the numbers turned and failed."""
     turned = failed = 0
+    candidates = [tile.path for tile in tiles if tile.turns]
+    try:
+        eligible = set(unprotected(candidates, index))
+    except (OSError, sqlite3.Error) as error:
+        logging.error("Could not check photo protection: %s", error)
+        return 0, len(candidates)
     for tile in tiles:
         if not tile.turns:
+            continue
+        if tile.path not in eligible:
+            logging.error("%s left as it was: sidecar or timeline decision", tile.path)
+            failed += 1
             continue
         try:
             image = rotate_right_angle(read_image(tile.path), tile.turns)
@@ -219,7 +245,7 @@ def review(pages: Pages, number: int, compression: int) -> tuple[int, int, int]:
             ):
                 return turned, failed, number
             if key in (13, 32):
-                done, left = save(tiles, compression)
+                done, left = save(tiles, compression, pages.index)
                 turned, failed = turned + done, failed + left
                 pages.seen.update(tile.path for tile in tiles)
                 step = 1
@@ -232,19 +258,39 @@ def review(pages: Pages, number: int, compression: int) -> tuple[int, int, int]:
     return turned, failed, number
 
 
-def choose(input_path: Path, recursive: bool) -> list[Path]:
+def unprotected(files: list[Path], index: Path | None) -> list[Path]:
+    decided = decided_files(index)
+    sidecars = find_sidecars(files)
+    names = {
+        parent: {
+            folded_name(entry.name)
+            for entry in parent.iterdir()
+            if entry.suffix.lower() == ".xmp"
+        }
+        for parent in {path.parent for path in files}
+    }
+    return [
+        path
+        for path in files
+        if not path.is_symlink()
+        and path.resolve() not in decided
+        and not sidecars.of[path]
+        and path not in sidecars.shared
+        and not sidecar_claims(path, names[path.parent])
+    ]
+
+
+def choose(input_path: Path, recursive: bool, index: Path | None = None) -> list[Path]:
     """The crops that can be turned without losing anything."""
     if input_path.is_dir():
         files = find_input_files(input_path, recursive, {".png"})
     else:
         files = [input_path]
-    decided = decided_files()
-    sidecars = main_sidecars(files)
-    kept = [path for path in files if path not in decided and not sidecars[path]]
+    kept = unprotected(files, index)
     if len(kept) < len(files):
         logging.warning(
             "%d photo(s) with a timeline decision or a sidecar left out: "
-            "turned, they would lose it",
+            "turned, they would lose it (symbolic links also left alone)",
             len(files) - len(kept),
         )
     return kept
@@ -260,7 +306,11 @@ def main() -> int:
     ):
         logging.error("No usable input at %s", input_path)
         return 2
-    files = choose(input_path, args.recursive)
+    try:
+        files = choose(input_path, args.recursive, args.index)
+    except (OSError, sqlite3.Error) as error:
+        logging.error("Could not check photo protection: %s", error)
+        return 2
     if not files:
         logging.error("No PNG crops to turn in %s", input_path)
         return 1

@@ -119,3 +119,28 @@ def test_a_blank_scan_tells_the_colour_of_the_lid(tmp_path, trim, caplog, lid):
     trimmed = cv2.imread(str(crop))
     assert 200 <= trimmed.shape[0] < 215
     assert (trimmed[20:-20, 20:-20] == 30).all()
+
+
+def test_trim_cannot_process_its_own_calibration(tmp_path, monkeypatch):
+    import sys
+
+    from descan import autocrop_review
+    from descan.imageio import write_png
+
+    blank = tmp_path / "blank.png"
+    image = np.full((600, 800, 3), 205, np.uint8)
+    image[220:380, 300:500] = 170
+    write_png(blank, image, 6)
+    alias = tmp_path / "alias.png"
+    alias.hardlink_to(blank)
+    before = blank.read_bytes()
+    monkeypatch.setattr(
+        sys, "argv", ["descan-trim", str(tmp_path), "--blank", str(blank)]
+    )
+
+    def unexpected_review(*_):
+        pytest.fail("the calibration image must never be offered for trim")
+
+    monkeypatch.setattr(autocrop_review, "review", unexpected_review)
+    assert autocrop_review.main() == 0
+    assert blank.read_bytes() == alias.read_bytes() == before
