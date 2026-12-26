@@ -19,6 +19,13 @@ class Blank:
     shape: tuple[int, ...]  # of the file
     dpi: float | None
 
+    @property
+    def lid(self) -> tuple[float, float, float]:
+        """The usual colour of the lid, as OpenCV's Lab."""
+        lab = cv2.cvtColor(self.image, cv2.COLOR_BGR2LAB).reshape(-1, 3)
+        lightness, a, b = np.median(lab, axis=0)
+        return float(lightness), float(a), float(b)
+
     def covers(self, scan: np.ndarray, look: Look) -> bool:
         """Whether the scan is of the same area, as far as the files say."""
         ratios = [

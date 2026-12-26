@@ -10,6 +10,7 @@ project follows [Semantic Versioning](https://semver.org/).
 - `descan-rename`: HEIC/HEIF support.
 - `descan-split --blank FILE`: calibrate detection with a scan of the empty bed, and report
   anything on the bed that no crop contains.
+- `descan-trim --blank FILE`: trims margins of a lid that isn't white.
 - `descan-split` lists the crops most worth a second look.
 - `descan-turn`: turn sideways crops, with suggestions from faces and printed dates.
 - `descan-timeline build`: run every step, then open the review.
