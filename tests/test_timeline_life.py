@@ -372,5 +372,5 @@ def test_older_indexes_gain_life_events_and_are_read_again(tmp_path):
         db.execute("PRAGMA user_version = 7")
         db.commit()
     with closing(open_index(tmp_path)) as db:
-        assert load_decisions(db) == {"a": Decision("dated", "1994")}
+        assert load_decisions(db) == {"a": Decision("dated", "1994", bulk=None)}
         assert db.execute("SELECT stamp FROM file").fetchone()[0] == ""
