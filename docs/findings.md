@@ -42,6 +42,12 @@ big-sky shot stays split), and never welds pale/faded prints (welding faded sepi
 prints to one box lost photos). Bias to abstain: losing a photo is worse than an
 over-split, which is just an extra file to discard.
 
+The 0.10 alone welded separate borderless prints up to 15 mm apart: the gap was under a
+tenth of the pair. So bare lid all the way between two boxes now keeps them apart. "Bare"
+is within 6 L of the lid; at 12, pale walls pass too. On invented scans prints stay apart
+from 3 mm (5 mm at 1° skew each way), and walls 6 L or more below the lid are rejoined as before. A
+band whiter than that leaves two crops. Not tried on real scans.
+
 ## Dead code removed in the rewrite
 
 `sample_background_colour`, `contour_to_quad`, `points_are_reasonable`,

@@ -38,6 +38,12 @@ def fill_holes(mask: np.ndarray) -> np.ndarray:
     return mask | cv2.bitwise_not(background)
 
 
+def _lid_lightness(lightness: np.ndarray) -> float:
+    """From the scan's border, which is almost always lid rather than photo."""
+    border = [lightness[:3], lightness[-3:], lightness[:, :3], lightness[:, -3:]]
+    return float(np.median(np.concatenate([part.ravel() for part in border])))
+
+
 def build_detection_mask(image: np.ndarray) -> np.ndarray:
     """
     Build a mask whose connected components are individual printed photos.
@@ -59,17 +65,7 @@ def build_detection_mask(image: np.ndarray) -> np.ndarray:
     lightness = lab[:, :, 0]
     chroma = np.abs(lab[:, :, 1] - 128.0) + np.abs(lab[:, :, 2] - 128.0)
 
-    # Background lightness estimated from the scan border, which is almost
-    # always lid rather than photo.
-    border = np.concatenate(
-        [
-            lightness[:3].ravel(),
-            lightness[-3:].ravel(),
-            lightness[:, :3].ravel(),
-            lightness[:, -3:].ravel(),
-        ]
-    )
-    background_lightness = float(np.median(border))
+    background_lightness = _lid_lightness(lightness)
 
     # Foreground: noticeably darker than the lid, or noticeably coloured.
     foreground = (((background_lightness - lightness) > 12.0) | (chroma > 10.0)).astype(
@@ -275,6 +271,24 @@ def expand_boxes_to_lid(
     return expanded
 
 
+def _lid_runs_between(clean: np.ndarray, low: list[int], high: list[int]) -> bool:
+    """
+    Whether bare lid leads all the way between two boxes, one above the other.
+
+    ``clean`` is 1 where the image can only be lid.
+    """
+    slack = max(3, round(0.03 * min(low[3] - low[1], high[3] - high[1])))
+    gap = clean[
+        max(0, low[3] - slack) : high[1] + slack,
+        max(low[0], high[0]) : min(low[2], high[2]),
+    ]
+    if gap.size == 0:
+        return False
+    # Anything thinner than three pixels isn't a gap.
+    _, labels = cv2.connectedComponents(cv2.erode(gap, np.ones((3, 3), np.uint8)))
+    return bool((set(labels[:, 0]) & set(labels[:, -1])) - {0})
+
+
 def merge_content_bridged_boxes(
     image: np.ndarray,
     boxes: list[tuple[float, float, float, float]],
@@ -286,7 +300,8 @@ def merge_content_bridged_boxes(
     it into adjacent boxes. For an adjacent pair, if the *whole union rectangle*
     is almost entirely photo content (very little white lid inside it) the two
     boxes are one photo and are merged. Two separate prints leave a white lid
-    gap inside the union, so it is not merged.
+    gap inside the union, so it is not merged. Nor are they if the gap is small
+    next to the prints, but bare lid leads all the way through it.
 
     The union test is deliberately strict (a low lid fraction). It fires on
     clearly dark over-splits but abstains when a photo has large bright regions
@@ -306,6 +321,10 @@ def merge_content_bridged_boxes(
     chroma = np.abs(lab[:, :, 1] - 128.0) + np.abs(lab[:, :, 2] - 128.0)
     lid_reference = float(np.percentile(lightness, 92))
     is_lid = ((lightness > lid_reference - 12.0) & (chroma < 7.0)).astype(np.uint8)
+    # Stricter, as a pale wall in a photo also passes for lid above.
+    clean = ((lightness > _lid_lightness(lightness) - 6.0) & (chroma < 7.0)).astype(
+        np.uint8
+    )
 
     work: list[list[int]] = [[int(round(v)) for v in box] for box in boxes]
 
@@ -330,6 +349,17 @@ def merge_content_bridged_boxes(
                 )
 
                 if not (side_by_side or stacked):
+                    continue
+                if stacked and _lid_runs_between(
+                    clean, *sorted((a, b), key=lambda box: box[1])
+                ):
+                    continue
+                if side_by_side and _lid_runs_between(
+                    clean.T,
+                    *sorted(
+                        ([y, x, v, u] for x, y, u, v in (a, b)), key=lambda c: c[1]
+                    ),
+                ):
                     continue
 
                 union = is_lid[

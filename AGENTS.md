@@ -96,7 +96,8 @@ Separate first, then recover extent:
    white lid (`is_lid = L>p92-12 & chroma<7`, >80%), a neighbour, or the edge.
    Recovers clipped borders/sky; stops at the gap so it can't merge.
 9. `merge_content_bridged_boxes`: rejoin adjacent boxes only if the whole union
-   is almost all non-lid (`mean(is_lid) < 0.10`). Strict, biased to abstain —
+   is almost all non-lid (`mean(is_lid) < 0.10`) and no bare lid (within 6 L of the
+   scan's border) leads all the way between them. Strict, biased to abstain —
    losing a photo is worse than an over-split.
 
 Output is not cropped/deskewed: `crop_bounding_box` returns `image[y0:y1, x0:x1]`
