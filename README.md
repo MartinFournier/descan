@@ -98,7 +98,8 @@ descan-crop ~/Out/to-split ~/Out --replace     # re-split bad crops in place
 Drag boxes; a full-window crosshair gives precise corners. **u** undo, **c**
 clear, **ENTER**/**ESC** done. Saves `<stem>_pNN.png`, auto-oriented, numbered
 after existing crops. `--replace` deletes the original and writes its `_pNN`
-pieces (skipped files untouched). A directory argument walks each image; no box
+pieces (skipped files untouched). It cannot be combined with `--overwrite`.
+A directory argument walks each image; no box
 means skip. An output that aliases a queued input or is claimed by an XMP
 is refused before writing any piece.
 

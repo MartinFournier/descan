@@ -105,7 +105,7 @@ def test_overwrite_cannot_replace_queued_input(tmp_path, crop, monkeypatch, kind
         out = scans
     boxes = iter([[(0, 0, 6, 6)], []])
     monkeypatch.setattr(manualcrop, "select_boxes", lambda *_: next(boxes))
-    assert crop(scans, out, "--overwrite", "--replace") == 1
+    assert crop(scans, out, "--overwrite") == 1
     assert source.read_bytes() == keep
     assert (scans / "x.png").is_file()
 
@@ -117,3 +117,19 @@ def test_cannot_attach_orphan_sidecar_to_new_crop(tmp_path, crop, sidecar):
     assert crop(tmp_path / "x.png", tmp_path, "--replace") == 1
     assert names(tmp_path) == {"x.png"}
     assert (tmp_path / sidecar).read_text() == "unrelated edits"
+
+
+def test_replace_cannot_also_overwrite_other_crops(tmp_path, crop, monkeypatch):
+    scans, out = tmp_path / "scans", tmp_path / "out"
+    fill(scans, "x.png")
+    out.mkdir()
+    source, destination = scans / "x.png", out / "x_p01.png"
+    assert cv2.imwrite(str(destination), np.full((40, 65, 3), 120, np.uint8))
+    before = source.read_bytes(), destination.read_bytes()
+    monkeypatch.setattr(
+        manualcrop, "select_boxes", lambda *_: pytest.fail("must refuse before review")
+    )
+    with pytest.raises(SystemExit) as error:
+        crop(source, out, "--replace", "--overwrite")
+    assert error.value.code == 2
+    assert (source.read_bytes(), destination.read_bytes()) == before
