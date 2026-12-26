@@ -52,10 +52,24 @@ replaces them without asking.
 | `--min-area F` | Smallest photo, fraction of scan (`0.012`). Lower catches tiny prints. |
 | `--max-photos N` | Cap per scan (`8`). |
 | `--margin F` | Border kept around each crop (`0.003`). |
+| `--blank FILE` | Scan of the empty bed (see below). |
 | `--no-auto-orient` | Skip rotation. |
 | `--always-landscape` | Portrait to landscape when no face decides. |
 | `--processing-size PX` | Detection resolution (`1200`); output is full-res. |
 | `--overwrite` / `--recursive` / `--verbose` | As named. |
+
+To calibrate for your scanner, clean the glass, close the lid on the empty bed, and scan it
+with the settings and area you use for photos. Then pass it on every run:
+
+```bash
+descan-split ~/Scans ~/Out --blank ~/Scans/blank.png
+```
+
+Uneven light, a tinted lid and marks on the glass or lid are then no longer taken for
+photos, or photos for the lid. It only helps to find the photos: crops keep the scan's own
+pixels. It may be in the scans folder, and isn't split. A scan of another area is
+split without it, with a warning. Turn off automatic exposure and colour if you can, and
+scan a new blank if you change settings or the glass gets marked.
 
 ## `descan-trim`
 
