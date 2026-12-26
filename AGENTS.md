@@ -21,19 +21,23 @@ The YuNet model is package data at `src/descan/assets/`.
 Core split into small modules (the split pipeline is `imageio` -> `detect` ->
 `orient`, orchestrated by `ingest`):
 
-- `imageio.py` — read/write/resize, `find_input_files`, `output_path_for`.
+- `imageio.py` — read/write/resize, `find_input_files`, `output_path_for`. `write_png`
+  swaps files in; `sidecar_claims` says if an `.xmp` belongs to an output name.
 - `detect.py` — mask + boxes: `build_detection_mask`, `find_photo_detections`,
   the box merges, `expand_boxes_to_lid`, `crop_bounding_box`, `make_debug_image`.
+  With a blank scan: `even_out`, `find_leftovers`.
+- `blank.py` — reads and checks the blank scan (`--blank` of split and trim).
 - `orient.py` — YuNet: `load_face_detector`, `auto_orient_photo`.
 - `check.py` — picks odd crops by size and position, for a list only.
 - `ingest.py` — the `descan-split` CLI (`parse_arguments`, `process_scan`, `main`).
+  `cut_from` checks by exact pixels that an existing crop is of the same print.
 
 `cli.py` is the unified `descan <command>` dispatcher (and `--version`).
 `[project.scripts]` also maps each module's `main()` to a direct command:
 
 - `descan-split` = `ingest.py` — auto detect + split + orient (the core; the
   notes below are it).
-- `descan-trim` = `autocrop_review.py` — GUI, trim white lid margins.
+- `descan-trim` = `autocrop_review.py` — GUI, trim lid margins.
 - `descan-crop` = `manualcrop.py` — GUI, draw boxes for missed/mis-split photos.
 - `descan-turn` = `turn_photos.py` — GUI, turn sideways crops. Faces, then printed dates
   suggest a turn; nothing is saved unseen. Changes the photo id, so never after dating.
@@ -79,12 +83,10 @@ Loose white-bordered prints on a near-white scanner lid (corner LAB L≈243):
 scattered, various sizes, slight skew (not a grid). Scans can carry faint
 horizontal banding; adjacent prints are separated only by thin white gaps.
 
-`--blank` (`blank.py`, `detect.even_out`) divides the working image by a scan of the empty
-bed before detection. Never apply it to crops: `link` needs the scan's exact pixels.
-`find_leftovers` then warns of what differs from the bed outside every box. It is more
-sensitive than the detection, so use it to warn, not to cut.
-
 ## Detection (`build_detection_mask` + `find_photo_detections`)
+
+With `--blank`, `even_out` first divides the working image by the scan of the empty bed.
+Never apply that to crops: `link` needs the scan's exact pixels.
 
 Separate first, then recover extent:
 
@@ -108,6 +110,9 @@ Separate first, then recover extent:
 
 Output is not cropped/deskewed: `crop_bounding_box` returns `image[y0:y1, x0:x1]`
 padded by `--margin`. Orientation runs afterward per split.
+
+With `--blank`, `find_leftovers` then warns of what differs from the bed outside every
+box. It is far more sensitive than the detection: use it to warn, never to cut.
 
 ## Do NOT
 
@@ -142,7 +147,10 @@ good review is on real photos. It doesn't cover OCR, picture matching or faces.
 ## Known gaps
 
 - A camera date approved on screen counts as proof that the clock was right, even if
-  nobody could tell; only those approved with "Select all" don't (`Decision.bulk`).
+  nobody could tell. Those approved with "Select all" don't (`Decision.bulk`), nor do
+  older ones that agree with the camera (`bulk` is None: nobody knows how).
 - Two genuinely touching prints can merge into one box.
-- Very light / low-detail prints under-detect; lower `--min-area`.
+- Very light / low-detail prints under-detect; lower `--min-area`. `--blank` doesn't cut
+  nearly white ones either, but reports those about 5 L or more off the lid.
+- `--blank`, the lid gap rule and `check.py` were only tried on invented scans.
 - Not 100%; expect a small manual pass.
