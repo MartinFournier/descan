@@ -78,6 +78,9 @@ Loose white-bordered prints on a near-white scanner lid (corner LAB L≈243):
 scattered, various sizes, slight skew (not a grid). Scans can carry faint
 horizontal banding; adjacent prints are separated only by thin white gaps.
 
+`--blank` (`blank.py`, `detect.even_out`) divides the working image by a scan of the empty
+bed before detection. Never apply it to crops: `link` needs the scan's exact pixels.
+
 ## Detection (`build_detection_mask` + `find_photo_detections`)
 
 Separate first, then recover extent:

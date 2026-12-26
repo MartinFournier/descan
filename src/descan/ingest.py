@@ -29,6 +29,7 @@ import cv2
 import numpy as np
 from tqdm import tqdm
 
+from descan.blank import Blank, read_blank
 from descan.cliargs import add_png_compression, add_recursive
 from descan.detect import (
     crop_bounding_box,
@@ -97,6 +98,16 @@ def parse_arguments() -> argparse.Namespace:
         help=(
             "Maximum dimension used during detection. Full resolution is "
             "still used for output. Default: 1200."
+        ),
+    )
+    parser.add_argument(
+        "--blank",
+        type=Path,
+        default=None,
+        metavar="FILE",
+        help=(
+            "Scan of the empty bed, made with the same settings. Uneven light, a "
+            "tinted lid and marks on the glass then don't disturb the detection."
         ),
     )
     parser.add_argument(
@@ -177,6 +188,7 @@ def process_scan(
     output_directory: Path,
     args: argparse.Namespace,
     face_detector: cv2.FaceDetectorYN | None,
+    blank: Blank | None = None,
 ) -> tuple[int, int]:
     """
     Process one scanner image.
@@ -188,11 +200,19 @@ def process_scan(
     look = read_look(input_path)
     height, width = image.shape[:2]
 
+    if blank and not blank.covers(image, look):
+        logging.warning(
+            "%s: not the same area as the blank scan, so split without it",
+            input_path.name,
+        )
+        blank = None
+
     detections, _, _ = find_photo_detections(
         image=image,
         minimum_area_fraction=args.min_area,
         maximum_photos=args.max_photos,
         processing_size=args.processing_size,
+        blank=blank.image if blank else None,
     )
 
     if not detections:
@@ -289,7 +309,20 @@ def main() -> int:
         logging.error("Input and output directories must be different")
         return 2
 
-    input_files = find_input_files(input_directory, args.recursive)
+    blank = None
+    blank_path = args.blank.expanduser().resolve() if args.blank else None
+    if blank_path:
+        try:
+            blank = read_blank(blank_path, args.processing_size)
+        except (OSError, ValueError) as error:
+            logging.error("Can't use %s as the blank scan: %s", blank_path, error)
+            return 2
+
+    input_files = [
+        path
+        for path in find_input_files(input_directory, args.recursive)
+        if path.resolve() != blank_path
+    ]
 
     if not input_files:
         logging.error("No supported image files found in %s", input_directory)
@@ -322,6 +355,7 @@ def main() -> int:
                 output_directory,
                 args,
                 face_detector,
+                blank,
             )
             scans_processed += 1
             photos_detected += detected

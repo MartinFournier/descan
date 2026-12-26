@@ -38,6 +38,25 @@ def fill_holes(mask: np.ndarray) -> np.ndarray:
     return mask | cv2.bitwise_not(background)
 
 
+def even_out(image: np.ndarray, blank: np.ndarray) -> np.ndarray:
+    """
+    The scan as it would be if the empty bed were the same light gray everywhere.
+
+    ``blank`` is a scan of the empty bed. Only for detection: crops keep their pixels.
+    """
+    height, width = image.shape[:2]
+    bed = cv2.resize(blank, (width, height), interpolation=cv2.INTER_AREA)
+    bed = cv2.GaussianBlur(bed, (3, 3), 0)
+    lid = float(np.median(bed))
+    # What the bed has within two pixels: two scans never line up exactly, and the
+    # outline of a mark would pass for a photo.
+    near = np.ones((5, 5), np.uint8)
+    bed = np.clip(image, cv2.erode(bed, near), cv2.dilate(bed, near))
+    # Dark marks on the bed may lie under a print: don't brighten that too much.
+    gain = np.clip(lid / np.maximum(bed, 1).astype(np.float32), 0.5, 2.0)
+    return np.clip(image * gain, 0, 255).round().astype(np.uint8)
+
+
 def _lid_lightness(lightness: np.ndarray) -> float:
     """From the scan's border, which is almost always lid rather than photo."""
     border = [lightness[:3], lightness[-3:], lightness[:, :3], lightness[:, -3:]]
@@ -101,9 +120,16 @@ def find_photo_detections(
     minimum_area_fraction: float,
     maximum_photos: int,
     processing_size: int,
+    blank: np.ndarray | None = None,
 ) -> tuple[list[Detection], np.ndarray, float]:
-    """Detect candidate printed-photo rectangles."""
+    """
+    Detect candidate printed-photo rectangles.
+
+    ``blank`` is a scan of the same area with nothing on it, at any resolution.
+    """
     working, scale = resize_for_detection(image, processing_size)
+    if blank is not None:
+        working = even_out(working, blank)
     working_height, working_width = working.shape[:2]
     image_area = float(working_width * working_height)
 

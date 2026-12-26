@@ -6,7 +6,8 @@ import pytest
 from PIL import Image, ImageCms
 
 from descan import ingest
-from descan.imageio import read_look
+from descan.blank import Blank
+from descan.imageio import Look, read_look
 
 
 def write_scan(path, shade):
@@ -104,3 +105,69 @@ def test_a_scan_can_be_split_again_after_its_crops_changed(tmp_path, monkeypatch
     cv2.imwrite(str(first), turned[10:-15, 20:-5])  # and trimmed
     assert split(monkeypatch, scans, out) == 0
     assert second.exists()
+
+
+def shaded(path, prints=True, tint=(0.93, 0.985, 1.0), shape=(800, 1200)):
+    """A yellowish lid, darker to the sides, with a mark; two prints or none."""
+    height, width = shape
+    across = 1 - 0.15 * np.abs(np.linspace(-1, 1, width))
+    light = across[None, :, None] * np.array(tint)
+    image = np.full((height, width, 3), 244.0)
+    image[700:760, 500:760] = 150
+    if prints:
+        for left, seed in ((90, 1), (690, 2)):
+            tiles = np.random.default_rng(seed).integers(20, 200, (9, 9, 3), np.uint8)
+            image[80:640, left : left + 400] = cv2.resize(tiles, (400, 560))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(path), (image * light).round().astype(np.uint8))
+
+
+def test_a_blank_scan_corrects_the_scanner(tmp_path, monkeypatch):
+    scans, out = tmp_path / "scans", tmp_path / "out"
+    shaded(scans / "scan.png")
+    shaded(scans / "blank.png", prints=False)
+    blank = ("--blank", scans / "blank.png")
+    split(monkeypatch, scans, tmp_path / "without")
+    assert len(list((tmp_path / "without").glob("scan_*"))) != 2
+    assert split(monkeypatch, scans, out, *blank) == 0
+    assert sorted(path.name for path in out.iterdir()) == [
+        "scan_p01.png",
+        "scan_p02.png",
+    ]
+    scan = cv2.imread(str(scans / "scan.png"))
+    for path, left in zip(sorted(out.iterdir()), (90, 690), strict=True):
+        crop = cv2.imread(str(path))
+        assert crop.shape[0] >= 555 and crop.shape[1] >= 395
+        # The scan's own pixels, not the corrected ones.
+        inside = scan[300:340, left + 100 : left + 160]
+        assert cv2.matchTemplate(crop, inside, cv2.TM_SQDIFF).min() == 0
+
+
+def test_a_blank_scan_must_be_empty_and_of_the_same_area(tmp_path, monkeypatch, caplog):
+    scans, out = tmp_path / "scans", tmp_path / "out"
+    shaded(scans / "scan.png", tint=(1, 1, 1))
+    assert split(monkeypatch, scans, out, "--blank", scans / "scan.png") == 2
+    assert "the bed isn't empty" in caplog.text
+    assert split(monkeypatch, scans, out, "--blank", tmp_path / "none.png") == 2
+    cv2.imwrite(str(tmp_path / "open.png"), np.zeros((800, 1200, 3), np.uint8))
+    assert split(monkeypatch, scans, out, "--blank", tmp_path / "open.png") == 2
+    assert not out.exists()
+    shaded(tmp_path / "wide.png", prints=False, shape=(800, 1500))
+    split(monkeypatch, scans, out, "--blank", tmp_path / "wide.png")
+    assert "scan.png: not the same area as the blank scan" in caplog.text
+    assert list(out.iterdir())
+
+
+@pytest.mark.parametrize(
+    ("shape", "dpi", "fits"),
+    [
+        ((1000, 700), 300, True),
+        ((2000, 1400), 600, True),  # another resolution
+        ((2000, 1400), 300, False),  # an area twice as large
+        ((2000, 1400), None, True),  # nobody can tell
+        ((1000, 800), None, False),
+    ],
+)
+def test_the_blank_scan_is_compared_by_real_size(shape, dpi, fits):
+    blank = Blank(np.zeros((1, 1, 3)), (1000, 700), 300)
+    assert blank.covers(np.zeros((*shape, 3)), Look(None, dpi)) == fits
