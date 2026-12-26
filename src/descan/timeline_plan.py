@@ -16,6 +16,7 @@ from descan.dates import format_range, is_plausible, parse_date
 
 PLAN_VERSION = 1
 STATUSES = ("dated", "unknown", "deferred")
+DOUBTED = "doubted"  # only in plans: approved, but probably wrong
 PLAN_KEYS = {"id", "file", "status", "date", "after", "tag"}
 MAX_TAG = 40
 ABSENT = -1  # the person isn't in the photo
@@ -74,7 +75,12 @@ class Decision:
     @property
     def settled(self) -> bool:
         """Whether there is something to export."""
-        return self.decided or self.after is not None or self.tag is not None
+        return (
+            self.decided
+            or self.status == DOUBTED
+            or self.after is not None
+            or self.tag is not None
+        )
 
 
 def load_decisions(db: sqlite3.Connection) -> dict[str, Decision]:
@@ -228,7 +234,7 @@ def read_plan(path: Path) -> tuple[dict[str, Decision], dict[str, str]]:
                 )
             if photo_id in plan:
                 raise ValueError(f"{photo_id} is listed twice")
-            if status not in (None, "dated", "unknown"):
+            if status not in (None, "dated", "unknown", DOUBTED):
                 raise ValueError(f"{photo_id} has unknown status {status!r}")
             span = parse_date(text) if text else None
             if (status == "dated") != (span is not None) or (

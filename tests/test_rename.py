@@ -246,6 +246,43 @@ def test_approved_tags_replace_the_name(tmp_path, monkeypatch):
     ]
 
 
+def test_photos_with_a_doubted_date_are_left_alone(tmp_path, monkeypatch, caplog):
+    photos = tmp_path / "photos"
+    photos.mkdir()
+    paths = {}
+    for shade, name in enumerate(["doubted", "next", "other"]):
+        paths[name] = photos / f"{name}.png"
+        image = np.full((16, 16, 3), shade * 40, np.uint8)
+        paths[name].write_bytes(cv2.imencode(".png", image)[1].tobytes())
+        subprocess.run(
+            ["exiftool", "-q", "-overwrite_original"]
+            + ["-DateTimeOriginal=2008:05:10 10:00:00", str(paths[name])],
+            check=True,
+        )
+    (photos / "doubted.png.xmp").write_text("edits")
+    found = read_photo_ids(list(paths.values()))
+    ids = {name: found[path] for name, path in paths.items()}
+    plan = tmp_path / "plan.json"
+    decisions = {
+        ids["doubted"]: Decision("doubted", tag="Trip"),
+        ids["next"]: Decision(after=ids["doubted"]),
+    }
+    write_plan(plan, decisions, {})
+    assert run_rename(monkeypatch, photos, "--timeline", str(plan)) == [
+        "2008-05-10__Person_seq001__next.png",
+        "2008-05-10__Person_seq002__other.png",
+        "doubted.png",
+        "doubted.png.xmp",
+    ]
+    assert "skip doubted.png (its date is in doubt" in caplog.text
+    assert "next.png can't be placed: the photo it follows is skipped" in caplog.text
+    assert "not here" not in caplog.text
+    # Once chosen, it takes its place.
+    write_plan(plan, {**decisions, ids["doubted"]: Decision("dated", "2009-05-10")}, {})
+    after = run_rename(monkeypatch, photos, "--timeline", str(plan))
+    assert "2009-05-10__Person_seq002__doubted.png.xmp" in after
+
+
 def test_unusable_plan_renames_nothing(tmp_path, monkeypatch):
     make_photo(tmp_path / "a.jpg")
     plan = tmp_path / "plan.json"

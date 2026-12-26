@@ -11,7 +11,7 @@ from itertools import groupby
 
 from descan.dates import DateRange, parse_date
 from descan.timeline_evidence import Assessment, Photo, recorded_date
-from descan.timeline_plan import Decision
+from descan.timeline_plan import DOUBTED, Decision
 
 MIN_DAYS = 2  # approved photos must agree on this many different days
 
@@ -156,7 +156,7 @@ def clock_corrections(
 def hold_doubted(
     photos: Mapping[str, Photo], decisions: Mapping[str, Decision], today: date
 ) -> dict[str, Decision]:
-    """The decisions without the dates a correction contradicts, which are listed."""
+    """The decisions, with "doubted" for dates a correction contradicts. Lists them."""
     kept = dict(decisions)
     for key, found in clock_corrections(photos, decisions, today).items():
         if key not in kept or not kept[key].decided:
@@ -168,7 +168,9 @@ def hold_doubted(
             kept[key].date,
             found.suggested,
         )
-        kept[key] = replace(kept[key], status=None, date=None, basis=None, bulk=False)
+        kept[key] = replace(
+            kept[key], status=DOUBTED, date=None, basis=None, bulk=False
+        )
     return kept
 
 
