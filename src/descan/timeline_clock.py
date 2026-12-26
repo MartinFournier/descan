@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 from collections import defaultdict
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from itertools import groupby
 
@@ -150,6 +151,25 @@ def clock_corrections(
                     reasons.append("You approved its date together with others")
                 results[photo_id] = Assessment("clock", fixed.isoformat(), reasons)
     return results
+
+
+def hold_doubted(
+    photos: Mapping[str, Photo], decisions: Mapping[str, Decision], today: date
+) -> dict[str, Decision]:
+    """The decisions without the dates a correction contradicts, which are listed."""
+    kept = dict(decisions)
+    for key, found in clock_corrections(photos, decisions, today).items():
+        if key not in kept or not kept[key].decided:
+            continue
+        logging.warning(
+            '%s: left out %s, approved with "Select all": the camera\'s clock looks '
+            "wrong, and it may be %s. Choose in `review`.",
+            photos[key].paths[0],
+            kept[key].date,
+            found.suggested,
+        )
+        kept[key] = replace(kept[key], status=None, date=None, basis=None, bulk=False)
+    return kept
 
 
 def _fits(day: date, printed: list[str]) -> bool:
