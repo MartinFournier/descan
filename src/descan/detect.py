@@ -57,9 +57,9 @@ def even_out(image: np.ndarray, blank: np.ndarray) -> np.ndarray:
     return np.clip(image * gain, 0, 255).round().astype(np.uint8)
 
 
-def _lid_lightness(lightness: np.ndarray) -> float:
+def _lid_level(values: np.ndarray) -> float:
     """From the scan's border, which is almost always lid rather than photo."""
-    border = [lightness[:3], lightness[-3:], lightness[:, :3], lightness[:, -3:]]
+    border = [values[:3], values[-3:], values[:, :3], values[:, -3:]]
     return float(np.median(np.concatenate([part.ravel() for part in border])))
 
 
@@ -84,7 +84,7 @@ def build_detection_mask(image: np.ndarray) -> np.ndarray:
     lightness = lab[:, :, 0]
     chroma = np.abs(lab[:, :, 1] - 128.0) + np.abs(lab[:, :, 2] - 128.0)
 
-    background_lightness = _lid_lightness(lightness)
+    background_lightness = _lid_level(lightness)
 
     # Foreground: noticeably darker than the lid, or noticeably coloured.
     foreground = (((background_lightness - lightness) > 12.0) | (chroma > 10.0)).astype(
@@ -230,6 +230,49 @@ def find_photo_detections(
     return unique, mask, scale
 
 
+def find_leftovers(
+    image: np.ndarray,
+    blank: np.ndarray,
+    detections: Sequence[Detection],
+    minimum_area_fraction: float,
+    processing_size: int,
+) -> list[np.ndarray]:
+    """
+    Corners of the places that differ from the empty bed and are in no detection.
+
+    Far more sensitive than the detection, whose thresholds a nearly white print
+    doesn't reach. That is fine for a warning, not for cutting.
+    """
+    working, scale = resize_for_detection(image, processing_size)
+    height, width = working.shape[:2]
+    short_side = min(height, width)
+    even = even_out(working, blank)
+    # Averaging takes out the noise that would otherwise hide so small a difference.
+    lab = cv2.blur(cv2.cvtColor(even, cv2.COLOR_BGR2LAB).astype(np.float32), (9, 9))
+    away = np.abs(lab - [_lid_level(lab[:, :, channel]) for channel in range(3)])
+    differs = ((away[:, :, 0] > 3.0) | (away[:, :, 1] + away[:, :, 2] > 4.0)).astype(
+        np.uint8
+    )
+    # Prints cast a shadow and tint the lid around them.
+    margin = 0.02 * short_side
+    for detection in detections:
+        x0, y0 = (detection.points.min(axis=0) * scale - margin).astype(int)
+        x1, y1 = (detection.points.max(axis=0) * scale + margin).astype(int)
+        differs[max(0, y0) : max(0, y1), max(0, x0) : max(0, x1)] = 0
+    size = max(3, int(short_side * 0.012)) | 1
+    differs = cv2.morphologyEx(  # type: ignore[assignment]
+        fill_holes(differs * 255),
+        cv2.MORPH_OPEN,
+        cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size)),
+    )
+    _, _, stats, _ = cv2.connectedComponentsWithStats(differs)
+    return [
+        np.array([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], np.float32) / scale
+        for x, y, w, h, area in stats[1:]
+        if area > 0.5 * minimum_area_fraction * height * width
+    ]
+
+
 def expand_boxes_to_lid(
     image: np.ndarray,
     boxes: list[tuple[float, float, float, float]],
@@ -348,7 +391,7 @@ def merge_content_bridged_boxes(
     lid_reference = float(np.percentile(lightness, 92))
     is_lid = ((lightness > lid_reference - 12.0) & (chroma < 7.0)).astype(np.uint8)
     # Stricter, as a pale wall in a photo also passes for lid above.
-    clean = ((lightness > _lid_lightness(lightness) - 6.0) & (chroma < 7.0)).astype(
+    clean = ((lightness > _lid_level(lightness) - 6.0) & (chroma < 7.0)).astype(
         np.uint8
     )
 
@@ -486,9 +529,10 @@ def crop_bounding_box(
 def make_debug_image(
     image: np.ndarray,
     detections: Sequence[Detection],
+    leftovers: Sequence[np.ndarray] = (),
     maximum_dimension: int = 2200,
 ) -> np.ndarray:
-    """Draw detected photo boundaries and their output ordering."""
+    """Draw detected photo boundaries, their output ordering, and what was missed."""
     debug, scale = resize_for_detection(image, maximum_dimension)
 
     for index, detection in enumerate(detections, start=1):
@@ -506,6 +550,22 @@ def make_debug_image(
             debug,
             f"p{index:02d}",
             (label_point[0] + 8, label_point[1] + 30),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.9,
+            (0, 0, 255),
+            2,
+            cv2.LINE_AA,
+        )
+
+    for corners in leftovers:
+        points = np.round(corners * scale).astype(np.int32)
+        thickness = max(4, int(max(debug.shape[:2]) / 450))
+        cv2.polylines(debug, [points], True, (0, 0, 255), thickness)
+        x, y = map(int, points[0])
+        cv2.putText(
+            debug,
+            "NOT CUT",
+            (x + 8, y + 30),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.9,
             (0, 0, 255),
