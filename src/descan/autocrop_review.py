@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import shlex
 import sys
 from pathlib import Path
 
@@ -291,8 +292,8 @@ def main() -> int:
             "  descan-crop %s %s --replace",
             len(flagged) - left,
             to_split,
-            to_split,
-            base,
+            shlex.quote(str(to_split)),
+            shlex.quote(str(base)),
         )
         if left:
             logging.error("Then run this again to flag the %d left in place.", left)
