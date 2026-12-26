@@ -171,3 +171,33 @@ def test_a_blank_scan_must_be_empty_and_of_the_same_area(tmp_path, monkeypatch, 
 def test_the_blank_scan_is_compared_by_real_size(shape, dpi, fits):
     blank = Blank(np.zeros((1, 1, 3)), (1000, 700), 300)
     assert blank.covers(np.zeros((*shape, 3)), Look(None, dpi)) == fits
+
+
+def add_pale_print(path, level):
+    image = cv2.imread(str(path)).astype(float)
+    image[660:790, 820:1080] *= level / 244
+    cv2.imwrite(str(path), image.round().astype(np.uint8))
+
+
+def test_something_in_no_crop_is_reported(tmp_path, monkeypatch, caplog):
+    scans, out = tmp_path / "scans", tmp_path / "out"
+    for name in ("full", "pale", "only"):
+        shaded(scans / f"{name}.png", prints=name != "only")
+    shaded(scans / "blank.png", prints=False)
+    for name in ("pale", "only"):
+        add_pale_print(scans / f"{name}.png", 236)
+    blank = ("--blank", scans / "blank.png")
+    assert split(monkeypatch, scans, out, *blank, "--debug") == 0
+    assert "pale.png: something isn't in any crop" in caplog.text
+    assert "no crop of 2 scan(s)" in caplog.text
+    assert "full.png" not in caplog.text
+    red = {
+        path.stem: int((cv2.imread(str(path)) == (0, 0, 255)).all(axis=2).sum())
+        for path in (out / "debug").iterdir()
+    }
+    assert red["only_detections"] > red["full_detections"] * 5
+    assert red["pale_detections"] > red["full_detections"] * 5
+    # Photos over the limit are missing from the crops too.
+    caplog.clear()
+    split(monkeypatch, scans, tmp_path / "one", *blank, "--max-photos", 1)
+    assert "full.png: something isn't in any crop" in caplog.text

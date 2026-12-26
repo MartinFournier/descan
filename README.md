@@ -67,7 +67,8 @@ descan-split ~/Scans ~/Out --blank ~/Scans/blank.png
 
 Uneven light, a tinted lid and marks on the glass or lid are then no longer taken for
 photos, or photos for the lid. It only helps to find the photos: crops keep the scan's own
-pixels. It may be in the scans folder, and isn't split. A scan of another area is
+pixels. Anything else on the bed that is in no crop, such as a nearly white print, is
+reported, and outlined in red with `--debug`. The blank may be in the scans folder, and isn't split. A scan of another area is
 split without it, with a warning. Turn off automatic exposure and colour if you can, and
 scan a new blank if you change settings or the glass gets marked.
 

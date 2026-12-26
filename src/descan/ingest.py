@@ -23,6 +23,7 @@ import logging
 import re
 import sys
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
@@ -32,7 +33,9 @@ from tqdm import tqdm
 from descan.blank import Blank, read_blank
 from descan.cliargs import add_png_compression, add_recursive
 from descan.detect import (
+    Detection,
     crop_bounding_box,
+    find_leftovers,
     find_photo_detections,
     make_debug_image,
 )
@@ -183,19 +186,21 @@ def cut_from(
     return not strips or bool(StripTable(strips).search(scan))
 
 
+@dataclass(frozen=True)
+class Result:
+    detected: int
+    written: int
+    missed: bool = False  # something on the bed is in no crop
+
+
 def process_scan(
     input_path: Path,
     output_directory: Path,
     args: argparse.Namespace,
     face_detector: cv2.FaceDetectorYN | None,
     blank: Blank | None = None,
-) -> tuple[int, int]:
-    """
-    Process one scanner image.
-
-    Returns:
-        number detected, number written
-    """
+) -> Result:
+    """Process one scanner image."""
     image = read_image(input_path)
     look = read_look(input_path)
     height, width = image.shape[:2]
@@ -215,9 +220,28 @@ def process_scan(
         blank=blank.image if blank else None,
     )
 
+    leftovers = []
+    if blank:
+        leftovers = find_leftovers(
+            image, blank.image, detections, args.min_area, args.processing_size
+        )
+    for corners in leftovers:
+        x, y = corners.min(axis=0)
+        across, down = np.ptp(corners, axis=0)
+        logging.warning(
+            "%s: something isn't in any crop, %d x %d pixels at %d, %d",
+            input_path.name,
+            across,
+            down,
+            x,
+            y,
+        )
+
     if not detections:
         logging.warning("%s: no photos detected", input_path.name)
-        return 0, 0
+        if args.debug and leftovers:
+            write_debug(input_path, output_directory, image, [], leftovers, args)
+        return Result(0, 0, bool(leftovers))
 
     logging.info(
         "%s: detected %d photo%s",
@@ -243,12 +267,7 @@ def process_scan(
         )
 
     if args.debug:
-        debug_directory = output_directory / "debug"
-        debug_directory.mkdir(parents=True, exist_ok=True)
-
-        debug_image = make_debug_image(image, detections)
-        debug_path = debug_directory / f"{input_path.stem}_detections.png"
-        write_png(debug_path, debug_image, args.png_compression)
+        write_debug(input_path, output_directory, image, detections, leftovers, args)
 
     written = 0
 
@@ -287,7 +306,22 @@ def process_scan(
 
         written += 1
 
-    return len(detections), written
+    return Result(len(detections), written, bool(leftovers))
+
+
+def write_debug(
+    input_path: Path,
+    output_directory: Path,
+    image: np.ndarray,
+    detections: list[Detection],
+    leftovers: list[np.ndarray],
+    args: argparse.Namespace,
+) -> None:
+    directory = output_directory / "debug"
+    directory.mkdir(parents=True, exist_ok=True)
+    debug_image = make_debug_image(image, detections, leftovers)
+    path = directory / f"{input_path.stem}_detections.png"
+    write_png(path, debug_image, args.png_compression)
 
 
 def main() -> int:
@@ -347,10 +381,11 @@ def main() -> int:
     photos_detected = 0
     photos_written = 0
     failures = 0
+    missed: list[Path] = []
 
     for input_path in tqdm(input_files, unit="scan", disable=not sys.stderr.isatty()):
         try:
-            detected, written = process_scan(
+            result = process_scan(
                 input_path,
                 output_directory,
                 args,
@@ -358,8 +393,10 @@ def main() -> int:
                 blank,
             )
             scans_processed += 1
-            photos_detected += detected
-            photos_written += written
+            photos_detected += result.detected
+            photos_written += result.written
+            if result.missed:
+                missed.append(input_path)
         except Exception as error:
             failures += 1
             logging.error("%s: %s", input_path.name, error)
@@ -376,6 +413,16 @@ def main() -> int:
         photos_written,
         failures,
     )
+
+    if missed:
+        logging.warning(
+            "Something on the bed is in no crop of %d scan(s). Look at them%s, and cut "
+            "what is missing with descan-crop:",
+            len(missed),
+            "" if args.debug else " (--debug marks where)",
+        )
+        for path in missed:
+            logging.warning("  %s", path)
 
     return 1 if failures else 0
 

@@ -8,7 +8,8 @@ project follows [Semantic Versioning](https://semver.org/).
 ### Added
 
 - `descan-rename`: HEIC/HEIF support.
-- `descan-split --blank FILE`: calibrate detection with a scan of the empty bed.
+- `descan-split --blank FILE`: calibrate detection with a scan of the empty bed, and report
+  anything on the bed that no crop contains.
 - `descan-turn`: turn sideways crops, with suggestions from faces and printed dates.
 - `descan-timeline build`: run every step, then open the review.
 - `descan-timeline scan`: read-only, resumable index of date evidence and

@@ -80,6 +80,8 @@ horizontal banding; adjacent prints are separated only by thin white gaps.
 
 `--blank` (`blank.py`, `detect.even_out`) divides the working image by a scan of the empty
 bed before detection. Never apply it to crops: `link` needs the scan's exact pixels.
+`find_leftovers` then warns of what differs from the bed outside every box. It is more
+sensitive than the detection, so use it to warn, not to cut.
 
 ## Detection (`build_detection_mask` + `find_photo_detections`)
 
