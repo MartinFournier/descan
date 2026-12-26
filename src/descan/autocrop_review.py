@@ -288,7 +288,8 @@ def main() -> int:
                 logging.error("%s left in place: %s", path, error)
                 left += 1
         logging.info(
-            "%d flagged crop(s) in %s. Re-split them with:\n"
+            "%d flagged crop(s) in %s. Re-split them with "
+            "(POSIX shell syntax):\n"
             "  descan-crop %s %s --replace",
             len(flagged) - left,
             to_split,
